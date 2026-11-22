@@ -1,44 +1,45 @@
-// _base 첫 화면 견본: 소유자 설정(공지·영업시간)을 읽어 보여 주고, 문의를 서버에 저장한다. 새 템플릿은 통째로 바꾼다.
-import { useState, type FormEvent } from "react";
-import { content, settings } from "../content";
-import { api } from "../lib/api";
-import { usePublicSettings } from "../lib/data";
-import { describeSetting } from "../lib/settings";
+import { useEffect, useRef, useState } from "react";
+import { Game } from "../game";
+
+const HINTS = ["이동 WASD · 방향키", "대시 Space · Shift", "일시정지 Esc", "전체화면 F", "소리 M"];
 
 export default function Home() {
-  const s = usePublicSettings(settings);
-  const [sent, setSent] = useState<{ code?: string; error?: string; busy?: boolean }>({});
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    setSent({ busy: true });
-    try {
-      const r = await api<{ code: string }>("/api/inquiries", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form))) });
-      form.reset();
-      setSent({ code: r.code });
-    } catch (err) { setSent({ error: (err as Error).message }); }
-  }
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [touchOnly] = useState(() => matchMedia("(hover: none) and (pointer: coarse)").matches);
+
+  useEffect(() => {
+    const game = new Game(ref.current!);
+    return () => game.dispose();
+  }, []);
+
   return (
-    <main className="mx-auto grid max-w-xl gap-8 px-gutter py-12">
-      {s.notice && <p className="rounded-control bg-ground-2 px-4 py-2 text-step--1" role="note">{s.notice}</p>}
-      <header>
-        <h1 className="font-display text-step-4 font-semibold leading-heading tracking-heading">{content.title}</h1>
-        <p className="mt-2 text-ink-2">
-          {describeSetting(settings.hours, s.hours)} · {describeSetting(settings.closed, s.closed)} 휴무
-          {!s.open && " · 지금은 온라인 접수를 잠시 멈췄어요"}
-        </p>
-      </header>
-      {sent.code ? (
-        <p className="rounded-card border border-ok/30 bg-ok/10 p-5" role="status">문의를 보냈어요. 접수 번호 <b className="font-mono">{sent.code}</b></p>
-      ) : (
-        <form onSubmit={submit} className="grid gap-4">
-          <label className="grid gap-1.5"><span className="font-medium">이름</span><input name="name" required autoComplete="name" className="px-3" /></label>
-          <label className="grid gap-1.5"><span className="font-medium">연락처</span><input name="contact" required placeholder="010-0000-0000" className="px-3" /></label>
-          <label className="grid gap-1.5"><span className="font-medium">문의 내용</span><textarea name="message" required rows={4} className="px-3 py-2" /></label>
-          {sent.error && <p className="text-step--1 text-danger" role="alert">{sent.error}</p>}
-          <button disabled={sent.busy || !s.open} className="h-control rounded-control bg-accent font-medium text-on-accent hover:opacity-90 disabled:opacity-50">{sent.busy ? "보내는 중…" : "문의 보내기"}</button>
-        </form>
-      )}
+    <main className="fixed inset-0 flex flex-col items-center justify-center bg-[#05030f]">
+      <canvas ref={ref} className="block" role="img" aria-label="달무리 서바이버 게임 화면" />
+      <p className="sr-only">
+        달무리 서바이버: 은빛 엘프가 몰려오는 괴물을 마법으로 물리치며 10분 동안 밤을 버티는 게임이에요. Enter 또는 시작 버튼으로 시작해요.
+      </p>
+      <div
+        data-foot
+        className="flex min-h-8 flex-wrap items-center justify-center gap-x-5 px-3 py-1 text-center text-[13px] leading-snug text-[#8f87c8] [word-break:keep-all] [:fullscreen_&]:hidden"
+      >
+        {touchOnly ? (
+          <span>이 게임은 PC 키보드로 즐겨요. PC에서 열어 주세요.</span>
+        ) : (
+          <>
+            {HINTS.map((h) => (
+              <span key={h}>{h}</span>
+            ))}
+            <a
+              href="/dalmuri-survivor.html"
+              download="dalmuri-survivor.html"
+              onClick={(e) => e.currentTarget.blur()}
+              className="text-[#c9c2ff] underline underline-offset-2 hover:text-white"
+            >
+              내 PC에 내려받기
+            </a>
+          </>
+        )}
+      </div>
     </main>
   );
 }

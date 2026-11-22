@@ -1,0 +1,119 @@
+import { C, TAU, rand } from "./util";
+import type { World } from "./world";
+
+const cell = (cx: number, cy: number) => ((cx * 92837111) ^ (cy * 689287499)) & 4095;
+
+export function updateEnemies(w: World, dt: number) {
+  const h = w.hero;
+  for (const b of w.used) b.length = 0;
+  w.used.length = 0;
+  for (const e of w.enemies) {
+    if (e.dead) continue;
+    const b = w.grid[cell(Math.floor(e.x / 64), Math.floor(e.y / 64))];
+    if (b.length === 0) w.used.push(b);
+    b.push(e);
+  }
+
+  for (const e of w.enemies) {
+    if (e.dead) continue;
+    e.t += dt;
+    e.flash -= dt;
+    e.slow -= dt;
+    e.bladeCd -= dt;
+    const dx = h.x - e.x;
+    const dy = h.y - e.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const nx = dx / d;
+    const ny = dy / d;
+    const sp = e.speed * (e.slow > 0 ? 0.45 : 1);
+    let vx = nx * sp;
+    let vy = ny * sp;
+
+    switch (e.type) {
+      case "bat": {
+        const s = Math.sin(e.t * 6 + e.phase) * 70;
+        vx += -ny * s;
+        vy += nx * s;
+        break;
+      }
+      case "mage": {
+        if (d < 250) { vx = -nx * sp; vy = -ny * sp; }
+        else if (d < 340) { vx = -ny * sp * 0.8; vy = nx * sp * 0.8; }
+        e.cd -= dt;
+        if (e.cd <= 0 && d < 700) {
+          e.cd = 2.6;
+          w.orb(e.x, e.y, Math.atan2(dy, dx), 200, e.dmg, C.pink);
+        }
+        break;
+      }
+      case "king": {
+        e.cd -= dt;
+        if (e.cd <= 0) {
+          e.cd = 4.2;
+          w.strikes.push({ x: h.x, y: h.y + 30, t: 0, delay: 1, r: 150, dmg: e.dmg * 1.05, kind: "slam", hit: false });
+        }
+        break;
+      }
+      case "eye": {
+        if (d > 420) { /* approach */ }
+        else if (d < 340) { vx = -nx * sp; vy = -ny * sp; }
+        else { vx = -ny * sp * 0.7; vy = nx * sp * 0.7; }
+        e.ai -= dt;
+        if (e.ai <= 0) {
+          e.ai2 = (e.ai2 + 1) % 4;
+          e.ai = [3.2, 1.2, 2.4, 1.2][e.ai2];
+        }
+        e.cd -= dt;
+        if (e.cd <= 0) {
+          if (e.ai2 === 0) {
+            e.cd = 0.09;
+            const a = e.t * 2.6;
+            w.orb(e.x, e.y, a, 200, e.dmg * 0.5, C.violet, 7);
+            w.orb(e.x, e.y, a + Math.PI, 200, e.dmg * 0.5, C.pink, 7);
+          } else if (e.ai2 === 2) {
+            e.cd = 0.8;
+            const n = 22;
+            const off = rand(0, TAU);
+            for (let i = 0; i < n; i++) w.orb(e.x, e.y, off + (i / n) * TAU, 175, e.dmg * 0.5, C.violet, 8);
+            w.fx.ring(e.x, e.y, 20, 110, 0.4, C.violet, 5);
+          }
+        }
+        break;
+      }
+    }
+
+    e.x += (vx + e.kx) * dt;
+    e.y += (vy + e.ky) * dt;
+    const kd = Math.min(1, dt * 5);
+    e.kx -= e.kx * kd;
+    e.ky -= e.ky * kd;
+    if (Math.abs(vx) > 5) e.face = vx > 0 ? 1 : -1;
+
+    if (!e.boss && e.type !== "ghost") {
+      const cx = Math.floor(e.x / 64);
+      const cy = Math.floor(e.y / 64);
+      for (let ox = -1; ox <= 1; ox++)
+        for (let oy = -1; oy <= 1; oy++) {
+          for (const o of w.grid[cell(cx + ox, cy + oy)]) {
+            if (o === e || o.dead || o.boss) continue;
+            const ddx = e.x - o.x;
+            const ddy = e.y - o.y;
+            const m = e.r + o.r;
+            const dd = ddx * ddx + ddy * ddy;
+            if (dd < m * m * 0.8 && dd > 0.01) {
+              const dl = Math.sqrt(dd);
+              const push = (m * 0.9 - dl) * 6 * dt;
+              e.x += (ddx / dl) * push;
+              e.y += (ddy / dl) * push;
+            }
+          }
+        }
+    }
+
+    if (d > 1500 && !e.boss) {
+      const a = rand(0, TAU);
+      e.x = h.x + Math.cos(a) * 720;
+      e.y = h.y + Math.sin(a) * 440;
+    }
+  }
+}
