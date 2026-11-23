@@ -30,23 +30,34 @@ function loadDown(): Promise<HTMLCanvasElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
+      const B = 5;
       const { c, g } = mk(img.naturalWidth, img.naturalHeight);
       g.drawImage(img, 0, 0);
       const d = g.getImageData(0, 0, c.width, c.height).data;
-      let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
-      for (let y = 0; y < c.height; y++)
-        for (let x = 0; x < c.width; x++)
-          if (d[(y * c.width + x) * 4 + 3] > 8) {
-            if (x < x0) x0 = x;
-            if (x > x1) x1 = x;
-            if (y < y0) y0 = y;
-            if (y > y1) y1 = y;
+      const nw = Math.floor(c.width / B);
+      const nh = Math.floor(c.height / B);
+      const at = (bx: number, by: number) => (((by * B + 2) * c.width + bx * B + 2) * 4);
+      let x0 = nw, y0 = nh, x1 = 0, y1 = 0;
+      for (let by = 0; by < nh; by++)
+        for (let bx = 0; bx < nw; bx++)
+          if (d[at(bx, by) + 3] > 8) {
+            if (bx < x0) x0 = bx;
+            if (bx > x1) x1 = bx;
+            if (by < y0) y0 = by;
+            if (by > y1) y1 = by;
           }
-      const bw = x1 - x0 + 1;
-      const bh = y1 - y0 + 1;
-      const crop = mk(bw, bh);
-      crop.g.drawImage(c, x0, y0, bw, bh, 0, 0, bw, bh);
-      resolve(scaleTo(crop.c, Math.round((1000 * bh) / bw)));
+      const w = x1 - x0 + 1;
+      const h = y1 - y0 + 1;
+      const out = mk(w, h);
+      const o = out.g.createImageData(w, h);
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const i = at(x0 + x, y0 + y);
+          const j = (y * w + x) * 4;
+          o.data[j] = d[i]; o.data[j + 1] = d[i + 1]; o.data[j + 2] = d[i + 2]; o.data[j + 3] = d[i + 3];
+        }
+      out.g.putImageData(o, 0, 0);
+      resolve(out.c);
     };
     img.onerror = reject;
     img.src = downUrl;

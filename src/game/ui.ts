@@ -2,7 +2,7 @@ import { cardById, cardDesc, type Card } from "./data";
 import { FONT } from "./fx";
 import type { Game } from "./index";
 import { C, H, HERO_H, TAU, W, drawGlow, fmtTime, glow, mk } from "./util";
-import { PARRY_CD, SLASH_CD, WIN_TIME, type Cine } from "./world";
+import { PARRY_CD, WIN_TIME, type Cine } from "./world";
 
 type G = CanvasRenderingContext2D;
 
@@ -14,7 +14,7 @@ export function txt(g: G, s: string, x: number, y: number, size: number, color =
   g.fillText(s, x, y);
 }
 
-function outlined(g: G, s: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = "center") {
+export function outlined(g: G, s: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = "center") {
   g.font = `900 ${size}px ${FONT}`;
   g.textAlign = align;
   g.textBaseline = "middle";
@@ -26,7 +26,7 @@ function outlined(g: G, s: string, x: number, y: number, size: number, color: st
   g.fillText(s, x, y);
 }
 
-function panel(g: G, x: number, y: number, w: number, h: number, rgb = C.violet, a = 0.72) {
+export function panel(g: G, x: number, y: number, w: number, h: number, rgb = C.violet, a = 0.72) {
   g.beginPath();
   g.roundRect(x, y, w, h, 14);
   g.fillStyle = `rgba(10,6,30,${a})`;
@@ -116,9 +116,9 @@ export function drawHeroPortrait(G: Game, g: G, x: number, feetY: number, h: num
   g.restore();
 }
 
-const TP = 60;
+export const TP = 60;
 let titleCanvas: HTMLCanvasElement | null = null;
-function titleArt() {
+export function titleArt() {
   if (titleCanvas) return titleCanvas;
   const { c, g } = mk(620, 340);
   g.shadowColor = "rgba(140,120,255,.9)";
@@ -135,40 +135,6 @@ function titleArt() {
   g.fillText("서바이버", TP, 225);
   titleCanvas = c;
   return c;
-}
-
-export function drawTitle(G: Game, g: G, t: number) {
-  const w = G.world;
-  w.cam.x = t * 40;
-  w.cam.y = Math.sin(t * 0.2) * 60;
-  G.renderer.drawBackground(g, w.cam.x, w.cam.y);
-  g.fillStyle = "rgba(6,3,24,.35)";
-  g.fillRect(0, 0, W, H);
-  g.globalCompositeOperation = "lighter";
-  drawGlow(g, C.violet, 330, 400, 520, 0.45);
-  drawGlow(g, C.cyan, 980, 220, 420, 0.12);
-  g.globalCompositeOperation = "source-over";
-  drawHeroPortrait(G, g, 330, 625, 590, t);
-  w.fx.drawAdd(g);
-  g.globalCompositeOperation = "source-over";
-  if (Math.random() < 0.5) w.fx.emit(120 + Math.random() * 420, 640, (Math.random() - 0.5) * 20, -50 - Math.random() * 60, 2.4, 3, Math.random() < 0.6 ? C.violet : C.cyan, 0, 0);
-  g.globalAlpha = 0.6;
-  g.drawImage(G.renderer.vignette, 0, 0, W, H);
-  g.globalAlpha = 1;
-
-  const x = 700;
-  txt(g, "은빛 엘프의 밤", x, 130, 24, "#b9b0ff", "left", 700);
-  g.drawImage(titleArt(), x - 4 - TP, 90);
-  txt(g, "몰려오는 괴물을 마법으로 쓸어버리며 10분 동안 밤을 버텨요", x, 400, 19, "#d8d2ff", "left", 500);
-  btn(G, g, x, 440, 260, 62, "게임 시작", () => G.startRun(), true, 28);
-  btn(G, g, x + 280, 440, 150, 62, "조작법", () => (G.help = !G.help), false, 20);
-  settingsRow(G, g, x, 530);
-  if (G.best.time > 0) txt(g, `최고 기록  ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치`, x, 622, 17, "#ffe27a", "left", 700);
-  if (G.help) {
-    panel(g, x, 640, 520, 62, C.violet, 0.85);
-    txt(g, "이동 WASD   대시 Space   베기 좌클릭   패링 우클릭   채집 E   진동 V", x + 16, 671, 16, "#fff", "left", 600);
-  } else txt(g, "Enter 또는 Space 로도 시작해요", x, 680, 15, "#9a92d8", "left", 600);
-  if (G.loading) txt(g, "불러오는 중…", W / 2, H / 2, 30, "#fff", "center");
 }
 
 export function settingsRow(G: Game, g: G, x: number, y: number) {
@@ -269,7 +235,7 @@ export function drawHud(G: Game, g: G, overlay = false) {
     g.fillRect(x, H - 26, 92 * Math.max(0, Math.min(1, frac)), 4);
   };
   chip("대시 Space", 126, dc);
-  chip("베기 좌클릭", 232, 1 - Math.max(0, h.slashCd) / SLASH_CD);
+  chip(`${w.sword.name} 클릭`, 232, 1 - Math.max(0, h.slashCd) / w.sword.cd);
   chip("패링 우클릭", 338, h.parryT > 0 ? 1 : 1 - Math.max(0, h.parryCd) / PARRY_CD);
 
   let ix = 478;
@@ -429,29 +395,64 @@ export function drawPause(G: Game, g: G) {
   txt(g, "Esc 로 돌아가요", W / 2, 560, 15, "#9a92d8", "center", 600);
 }
 
+function statCard(g: G, x: number, y: number, w: number, label: string, value: string, color = "#fff") {
+  panel(g, x, y, w, 96, C.violet, 0.8);
+  txt(g, label, x + w / 2, y + 28, 17, "#b9b0ff", "center", 700);
+  txt(g, value, x + w / 2, y + 64, 32, color, "center", 900);
+}
+
 export function drawEnd(G: Game, g: G, t: number, win: boolean) {
   const w = G.world;
-  g.fillStyle = win ? "rgba(20,14,50,.8)" : "rgba(20,2,14,.84)";
+  const time = fmtTime(Math.min(w.time, WIN_TIME));
+  const gp = G.gainParts;
+  g.fillStyle = win ? "rgba(20,14,50,.86)" : "rgba(18,2,14,.88)";
   g.fillRect(0, 0, W, H);
-  const cx = win ? 840 : W / 2;
-  const oy = win ? 0 : -75;
-  if (win) drawHeroPortrait(G, g, 230, 700, 520, t);
-  else {
-    const d = G.renderer.hero.down;
-    const dw = 720;
-    const dh = (d.height / d.width) * dw;
-    drawGlow(g, "255,90,140", W / 2, H - 60, 380, 0.22);
-    g.drawImage(d, W / 2 - dw / 2, H - 16 - dh, dw, dh);
+
+  if (win) {
+    drawHeroPortrait(G, g, 230, 700, 520, t);
+    const cx = 840;
+    outlined(g, "밤을 버텨냈어요!", cx, 90, 64, "#ffe27a");
+    panel(g, cx - 260, 150, 520, 320, C.violet, 0.8);
+    const row = (l: string, v: string, y: number, c = "#fff") => { txt(g, l, cx - 220, y, 21, "#b9b0ff", "left", 700); txt(g, v, cx + 220, y, 26, c, "right", 900); };
+    row("생존 시간", time, 196);
+    row("처치한 몬스터", `${w.hero.kills}마리`, 246);
+    row("도달 레벨", `Lv.${w.hero.lvl}`, 296);
+    g.fillStyle = "rgba(255,255,255,.12)";
+    g.fillRect(cx - 220, 326, 440, 1);
+    row("남은 금화", `+${gp.cash}`, 358, "#ffe27a");
+    row("생존 보너스", `+${gp.time + gp.win}`, 404, "#ffe27a");
+    if (G.newBest) txt(g, "새 기록이에요!", cx, 446, 20, "#ffe27a", "center", 900);
+    txt(g, `총 +${G.gain} 캐시를 모았어요`, cx, 520, 22, "#ffe27a", "center", 900);
+    btn(G, g, cx - 260, 560, 250, 62, "다시 하기", () => G.startRun(), true, 24);
+    btn(G, g, cx + 10, 560, 120, 62, "상점", () => G.go("shop"), false, 22);
+    btn(G, g, cx + 140, 560, 120, 62, "타이틀", () => G.toTitle(), false, 20);
+    return;
   }
-  outlined(g, win ? "밤을 버텨냈어요!" : "쓰러졌어요…", cx, 140 + oy, 64, win ? "#ffe27a" : "#ff8aa0");
-  panel(g, cx - 240, 200 + oy, 480, 190, C.violet, 0.8);
-  const row = (l: string, v: string, y: number) => { txt(g, l, cx - 200, y + oy, 22, "#b9b0ff", "left", 700); txt(g, v, cx + 200, y + oy, 26, "#fff", "right", 900); };
-  row("생존 시간", fmtTime(Math.min(w.time, WIN_TIME)), 245);
-  row("처치한 몬스터", `${w.hero.kills}마리`, 300);
-  row("도달 레벨", `Lv.${w.hero.lvl}`, 355);
-  if (G.newBest) txt(g, "새 기록이에요!", cx, 425 + oy, 24, "#ffe27a", "center", 900);
-  btn(G, g, cx - 200, 470 + oy, 200, 62, "다시 하기", () => G.startRun(), true, 24);
-  btn(G, g, cx + 20, 470 + oy, 200, 62, "타이틀로", () => G.toTitle(), false, 22);
-  txt(g, "Enter 로 바로 다시 시작해요", cx, 570 + oy, 15, "#9a92d8", "center", 600);
+
+  const d = G.renderer.hero.down;
+  const k = 3;
+  const dw = d.width * k, dh = d.height * k;
+  const ix = (W - dw) / 2, iy = 288;
+  g.globalCompositeOperation = "lighter";
+  drawGlow(g, "255,90,140", W / 2, iy + dh * 0.65, 560, 0.28);
+  g.globalCompositeOperation = "source-over";
+  g.fillStyle = "rgba(0,0,0,.45)";
+  g.beginPath();
+  g.ellipse(W / 2, iy + dh - 6, dw * 0.46, 22, 0, 0, TAU);
+  g.fill();
+  g.imageSmoothingEnabled = false;
+  g.drawImage(d, ix, iy, dw, dh);
+  g.imageSmoothingEnabled = true;
+
+  outlined(g, "쓰러졌어요…", W / 2, 62, 60, "#ff8aa0");
+  const cw = 238, gap = 16, x0 = (W - (cw * 4 + gap * 3)) / 2;
+  statCard(g, x0, 112, cw, "생존 시간", time);
+  statCard(g, x0 + (cw + gap), 112, cw, "처치한 몬스터", `${w.hero.kills}마리`);
+  statCard(g, x0 + (cw + gap) * 2, 112, cw, "도달 레벨", `Lv.${w.hero.lvl}`);
+  statCard(g, x0 + (cw + gap) * 3, 112, cw, "얻은 캐시", `+${G.gain}`, "#ffe27a");
+  txt(g, G.newBest ? "새 기록이에요!" : `남은 금화 ${gp.cash} + 생존 보너스 ${gp.time}  ·  상점에서 쓸 수 있어요`, W / 2, 238, 18, G.newBest ? "#ffe27a" : "#c9c2ff", "center", 800);
+  btn(G, g, W / 2 - 330, 640, 220, 60, "다시 하기", () => G.startRun(), true, 24);
+  btn(G, g, W / 2 - 100, 640, 200, 60, "상점", () => G.go("shop"), false, 22);
+  btn(G, g, W / 2 + 110, 640, 220, 60, "타이틀로", () => G.toTitle(), false, 22);
 }
 

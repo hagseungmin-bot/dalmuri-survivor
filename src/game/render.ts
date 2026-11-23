@@ -2,7 +2,7 @@ import { buildEnemySprites, type EnemySprite } from "./art_enemy";
 import { makeBg, makeCircle, makeDecor, makeFog, makeGem, makeHeart, makeVignette, type DecorKind, type Hero } from "./art";
 import { ENEMIES } from "./data";
 import { C, H, HERO_H, TAU, W, drawGlow, glow, hash2, mk, orb, rand } from "./util";
-import { SLASH_HALF, SLASH_R, type Enemy, type World } from "./world";
+import type { Enemy, World } from "./world";
 
 const CHUNK = 560;
 const KINDS: DecorKind[] = ["crystal", "mushroom", "stone", "pillar"];
@@ -239,17 +239,17 @@ export class Renderer {
     for (const ar of w.arcs) {
       const p = ar.t / ar.max;
       const k = 1 - p;
-      const a0 = ar.a - SLASH_HALF;
-      const a1 = a0 + SLASH_HALF * 2 * Math.min(1, p * 2.2 + 0.3);
-      const R = SLASH_R * (0.7 + 0.3 * p);
-      g.fillStyle = `rgba(${C.cyan},${0.2 * k})`;
+      const a0 = ar.a - ar.half;
+      const a1 = a0 + ar.half * 2 * Math.min(1, p * 2.2 + 0.3);
+      const R = ar.R * (0.7 + 0.3 * p);
+      g.fillStyle = `rgba(${ar.rgb},${0.2 * k})`;
       g.beginPath();
       g.moveTo(h.x, h.y + 10);
       g.arc(h.x, h.y + 10, R, a0, a1);
       g.closePath();
       g.fill();
       g.lineCap = "round";
-      g.strokeStyle = `rgba(${C.cyan},${0.85 * k})`;
+      g.strokeStyle = `rgba(${ar.rgb},${0.85 * k})`;
       g.lineWidth = 50 * k + 8;
       g.beginPath();
       g.arc(h.x, h.y + 10, R, a0, a1);

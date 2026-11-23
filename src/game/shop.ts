@@ -1,0 +1,66 @@
+import { C } from "./util";
+
+export interface Sword {
+  id: string;
+  name: string;
+  price: number;
+  dmg: number;
+  cd: number;
+  range: number;
+  half: number;
+  knock: number;
+  rgb: string;
+  blade: string;
+  desc: string;
+  burn?: { dps: number; dur: number };
+  poison?: { dps: number; dur: number };
+  slow?: number;
+  chain?: number;
+  steal?: number;
+}
+
+export const SWORDS: Sword[] = [
+  { id: "wood", name: "나무검", price: 0, dmg: 1, cd: 0.42, range: 140, half: 1.0, knock: 0.7, rgb: "230,200,150", blade: "#c89a5a", desc: "기본 검이에요. 피해 1, 가볍게 밀쳐내요" },
+  { id: "iron", name: "철검", price: 60, dmg: 2, cd: 0.4, range: 150, half: 1.05, knock: 1, rgb: C.cyan, blade: "#cfe6f2", desc: "단단한 검이에요. 피해 2, 조금 더 빨라요" },
+  { id: "fire", name: "불의 검", price: 150, dmg: 1, cd: 0.42, range: 150, half: 1.05, knock: 0.8, rgb: C.fire, blade: "#ff9a4a", desc: "베인 적이 4초 동안 불타요. 초당 3 화상 피해", burn: { dps: 3, dur: 4 } },
+  { id: "ice", name: "서리 검", price: 150, dmg: 1, cd: 0.4, range: 150, half: 1.05, knock: 0.8, rgb: C.ice, blade: "#a8e6ff", desc: "베인 적이 2.5초 동안 느려져요", slow: 2.5 },
+  { id: "poison", name: "독 송곳", price: 200, dmg: 1, cd: 0.3, range: 135, half: 0.9, knock: 0.5, rgb: C.green, blade: "#8ef0a0", desc: "아주 빨라요. 베인 적이 6초 동안 초당 2 중독 피해", poison: { dps: 2, dur: 6 } },
+  { id: "thunder", name: "번개 검", price: 280, dmg: 2, cd: 0.45, range: 155, half: 1.05, knock: 0.9, rgb: C.gold, blade: "#fff08a", desc: "맞은 적 곁의 적 2마리에게 번개가 튀어요", chain: 2 },
+  { id: "vampire", name: "흡혈검", price: 380, dmg: 2, cd: 0.42, range: 150, half: 1.05, knock: 0.8, rgb: C.red, blade: "#ff7a90", desc: "적을 벨 때마다 체력을 0.6 회복해요", steal: 0.6 },
+  { id: "great", name: "거대 대검", price: 520, dmg: 2, cd: 0.78, range: 215, half: 1.45, knock: 2, rgb: C.pink, blade: "#d9b8ff", desc: "느리지만 아주 넓게 베고 멀리 날려 보내요" },
+  { id: "moon", name: "달무리 검", price: 1500, dmg: 12, cd: 0.38, range: 200, half: 1.45, knock: 1.4, rgb: C.violet, blade: "#e6dcff", desc: "가장 강한 전설의 검. 피해 12에 화상까지 입혀요", burn: { dps: 5, dur: 3 } },
+];
+
+export const swordById = (id: string) => SWORDS.find((s) => s.id === id) || SWORDS[0];
+
+export interface Perk {
+  id: string;
+  name: string;
+  rgb: string;
+  max: number;
+  price: number;
+  desc: string;
+}
+
+export const PERKS: Perk[] = [
+  { id: "hp", name: "튼튼한 몸", rgb: C.red, max: 5, price: 40, desc: "시작 체력 +12" },
+  { id: "speed", name: "가벼운 발걸음", rgb: C.green, max: 5, price: 40, desc: "이동 속도 +3%" },
+  { id: "wisdom", name: "배움의 눈", rgb: C.violet, max: 5, price: 50, desc: "경험치 획득 +6%" },
+  { id: "magnet", name: "작은 자석", rgb: C.cyan, max: 3, price: 50, desc: "경험치·금화 흡수 범위 +15%" },
+  { id: "coin", name: "황금 손", rgb: C.gold, max: 5, price: 60, desc: "금화 가치 +15%" },
+  { id: "crit", name: "날카로운 눈", rgb: C.orange, max: 5, price: 70, desc: "치명타 확률 +4%" },
+  { id: "slash", name: "검술 단련", rgb: C.ice, max: 4, price: 70, desc: "베기 간격 -6%" },
+  { id: "dash", name: "민첩함", rgb: C.cyan, max: 4, price: 80, desc: "대시 재사용 -6%" },
+  { id: "parry", name: "패링 감각", rgb: C.white, max: 3, price: 90, desc: "패링 유지 시간 +0.04초" },
+  { id: "regen", name: "숨 고르기", rgb: C.green, max: 3, price: 100, desc: "초당 체력 +0.3 회복" },
+  { id: "revive", name: "달빛 부적", rgb: C.pink, max: 1, price: 600, desc: "쓰러지면 체력 절반으로 한 번 부활해요" },
+];
+
+export const perkCost = (p: Perk, lv: number) => p.price * (lv + 1);
+
+export interface Save {
+  bank: number;
+  swords: string[];
+  sword: string;
+  perks: Record<string, number>;
+}
