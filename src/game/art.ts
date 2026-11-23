@@ -1,4 +1,5 @@
 import heroUrl from "../assets/heroine.png?inline";
+import downUrl from "../assets/heroine_down.png?inline";
 import { H, HERO_H, TAU, W, drawGlow, mk, rand } from "./util";
 
 type G = CanvasRenderingContext2D;
@@ -7,6 +8,7 @@ export interface Hero {
   tex: HTMLCanvasElement;
   big: HTMLCanvasElement;
   face: HTMLCanvasElement;
+  down: HTMLCanvasElement;
   aspect: number;
 }
 
@@ -22,6 +24,33 @@ function scaleTo(src: HTMLCanvasElement, th: number) {
   out.g.imageSmoothingQuality = "high";
   out.g.drawImage(cur, 0, 0, out.c.width, out.c.height);
   return out.c;
+}
+
+function loadDown(): Promise<HTMLCanvasElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const { c, g } = mk(img.naturalWidth, img.naturalHeight);
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+      for (let y = 0; y < c.height; y++)
+        for (let x = 0; x < c.width; x++)
+          if (d[(y * c.width + x) * 4 + 3] > 8) {
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+      const bw = x1 - x0 + 1;
+      const bh = y1 - y0 + 1;
+      const crop = mk(bw, bh);
+      crop.g.drawImage(c, x0, y0, bw, bh, 0, 0, bw, bh);
+      resolve(scaleTo(crop.c, Math.round((1000 * bh) / bw)));
+    };
+    img.onerror = reject;
+    img.src = downUrl;
+  });
 }
 
 export function loadHero(): Promise<Hero> {
@@ -48,7 +77,7 @@ export function loadHero(): Promise<Hero> {
       face.g.imageSmoothingQuality = "high";
       const fs = Math.round(bh * 0.18);
       face.g.drawImage(crop.c, Math.round(bw * 0.08), 0, fs, fs, 0, 0, 192, 192);
-      resolve({ tex: scaleTo(crop.c, HERO_H * 2), big: scaleTo(crop.c, 1100), face: face.c, aspect: bw / bh });
+      loadDown().then((down) => resolve({ tex: scaleTo(crop.c, HERO_H * 2), big: scaleTo(crop.c, 1100), face: face.c, down, aspect: bw / bh }), reject);
     };
     img.onerror = reject;
     img.src = heroUrl;

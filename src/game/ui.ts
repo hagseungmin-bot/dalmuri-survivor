@@ -344,16 +344,25 @@ export function drawEnd(G: Game, g: G, t: number, win: boolean) {
   const w = G.world;
   g.fillStyle = win ? "rgba(20,14,50,.8)" : "rgba(20,2,14,.84)";
   g.fillRect(0, 0, W, H);
-  drawHeroPortrait(G, g, 230, 700, 520, t);
-  outlined(g, win ? "밤을 버텨냈어요!" : "쓰러졌어요…", 840, 140, 64, win ? "#ffe27a" : "#ff8aa0");
-  panel(g, 600, 200, 480, 190, C.violet, 0.8);
-  const row = (l: string, v: string, y: number) => { txt(g, l, 640, y, 22, "#b9b0ff", "left", 700); txt(g, v, 1040, y, 26, "#fff", "right", 900); };
+  const cx = win ? 840 : W / 2;
+  const oy = win ? 0 : -75;
+  if (win) drawHeroPortrait(G, g, 230, 700, 520, t);
+  else {
+    const d = G.renderer.hero.down;
+    const dw = 720;
+    const dh = (d.height / d.width) * dw;
+    drawGlow(g, "255,90,140", W / 2, H - 60, 380, 0.22);
+    g.drawImage(d, W / 2 - dw / 2, H - 16 - dh, dw, dh);
+  }
+  outlined(g, win ? "밤을 버텨냈어요!" : "쓰러졌어요…", cx, 140 + oy, 64, win ? "#ffe27a" : "#ff8aa0");
+  panel(g, cx - 240, 200 + oy, 480, 190, C.violet, 0.8);
+  const row = (l: string, v: string, y: number) => { txt(g, l, cx - 200, y + oy, 22, "#b9b0ff", "left", 700); txt(g, v, cx + 200, y + oy, 26, "#fff", "right", 900); };
   row("생존 시간", fmtTime(Math.min(w.time, WIN_TIME)), 245);
   row("처치한 몬스터", `${w.hero.kills}마리`, 300);
   row("도달 레벨", `Lv.${w.hero.lvl}`, 355);
-  if (G.newBest) txt(g, "새 기록이에요!", 840, 425, 24, "#ffe27a", "center", 900);
-  btn(G, g, 640, 470, 200, 62, "다시 하기", () => G.startRun(), true, 24);
-  btn(G, g, 860, 470, 200, 62, "타이틀로", () => G.toTitle(), false, 22);
-  txt(g, "Enter 로 바로 다시 시작해요", 840, 570, 15, "#9a92d8", "center", 600);
+  if (G.newBest) txt(g, "새 기록이에요!", cx, 425 + oy, 24, "#ffe27a", "center", 900);
+  btn(G, g, cx - 200, 470 + oy, 200, 62, "다시 하기", () => G.startRun(), true, 24);
+  btn(G, g, cx + 20, 470 + oy, 200, 62, "타이틀로", () => G.toTitle(), false, 22);
+  txt(g, "Enter 로 바로 다시 시작해요", cx, 570 + oy, 15, "#9a92d8", "center", 600);
 }
 
