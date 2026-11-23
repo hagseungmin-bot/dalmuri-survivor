@@ -1,0 +1,29 @@
+name: 윈도우 실행 파일 만들기
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/desktop-exe]
+
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 게임 파일 복사
+        shell: bash
+        run: cp public/dalmuri-survivor.html desktop/game.html
+      - name: 설치
+        working-directory: desktop
+        run: npm install
+      - name: exe 만들기
+        working-directory: desktop
+        run: npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DalmuriSurvivor-exe
+          path: desktop/dist/DalmuriSurvivor.exe
+          if-no-files-found: error

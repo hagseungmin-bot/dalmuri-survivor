@@ -1,0 +1,25 @@
+{
+  "name": "dalmuri-survivor-desktop",
+  "version": "1.0.0",
+  "description": "달무리 서바이버 데스크톱 실행 파일",
+  "private": true,
+  "main": "main.js",
+  "author": "달무리 서바이버",
+  "scripts": {
+    "dist": "electron-builder --win portable --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "cloud.baze.dalmuri-survivor",
+    "productName": "달무리 서바이버",
+    "files": ["main.js", "game.html", "icon.png"],
+    "icon": "icon.png",
+    "win": {
+      "target": "portable",
+      "artifactName": "DalmuriSurvivor.exe"
+    }
+  }
+}

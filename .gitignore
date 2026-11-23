@@ -6,3 +6,6 @@ dist
 .env
 .env.*
 !.env.example
+desktop/node_modules
+desktop/dist
+desktop/game.html

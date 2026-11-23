@@ -6,6 +6,7 @@
 - 코드는 전부 `src/game/`: world=규칙·밸런스, render=그리기, fx=이펙트, ui=화면, audio=합성 음악·효과음, data=몬스터·마법 수치. `src/pages/Home.tsx` 가 캔버스를 띄워요.
 - 게임 화면 아래의 조작 안내 줄은 캔버스 밖의 실제 글자예요(전체화면에서는 숨김). 미리보기의 '화면에 글자 없음' 점검도 이 줄로 통과해요.
 - 로컬 실행용 단일 파일: `npm run build:offline` → `.baze-files/outputs/dalmuri-survivor.html` (더블클릭으로 인터넷 없이 실행). 같은 파일이 `public/` 에도 복사되어, 화면 아래 '내 PC에 내려받기' 링크로 받을 수 있어요. 게임 코드를 바꾸면 다시 만들어요(`npm run build:offline`).
+- GitHub: 미리보기 다운로드 링크가 사용자 쪽에서 안 돼서 비공개 저장소 `hagseungmin-bot/dalmuri-survivor` 를 만들었고, 실행 파일은 v1.0 릴리스에 붙여 뒀어요. 게임을 고치면 실행 파일을 다시 만든 뒤 릴리스의 파일도 바꿔 올려요(`gh release upload v1.0 … --clobber`). 코드 변경은 브랜치로 올려요.
 - 화질 낮음/보통/높음 설정이 있고, 전투 중 5초 넘게 33fps 미만이면 한 단계 자동으로 낮춰요.
 - 점검용 주소 옵션: ?debug(콘솔 핸들), ?autostart, ?t=시작초, ?w=all(마법 지급), ?god(무적). 이 옵션을 쓴 판은 최고 기록에 저장하지 않아요.
 - 정한 것: Unity 대신 브라우저 방식. 랭킹·온라인은 아직 없음.
