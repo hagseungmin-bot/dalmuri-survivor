@@ -2,7 +2,7 @@ import { buildEnemySprites, type EnemySprite } from "./art_enemy";
 import { makeBg, makeCircle, makeDecor, makeFog, makeGem, makeHeart, makeVignette, type DecorKind, type Hero } from "./art";
 import { ENEMIES } from "./data";
 import { C, H, HERO_H, TAU, W, drawGlow, glow, hash2, mk, orb, rand } from "./util";
-import type { Enemy, World } from "./world";
+import { SLASH_HALF, SLASH_R, type Enemy, type World } from "./world";
 
 const CHUNK = 560;
 const KINDS: DecorKind[] = ["crystal", "mushroom", "stone", "pillar"];
@@ -127,8 +127,34 @@ export class Renderer {
     for (const gm of w.gems) {
       if (gm.x < x0 || gm.x > x1 || gm.y < y0 || gm.y > y1) continue;
       const bob = Math.sin(gm.t * 4) * 3;
+      if (gm.coin) {
+        const rx = Math.max(2.5, Math.abs(Math.cos(gm.t * 3.2)) * 8.5);
+        g.fillStyle = "#c98a0a";
+        g.beginPath();
+        g.ellipse(gm.x, gm.y + bob, rx + 1.5, 10, 0, 0, TAU);
+        g.fill();
+        g.fillStyle = "#ffd84a";
+        g.beginPath();
+        g.ellipse(gm.x, gm.y + bob, rx, 8.5, 0, 0, TAU);
+        g.fill();
+        g.fillStyle = "rgba(255,255,255,.6)";
+        g.beginPath();
+        g.ellipse(gm.x - rx * 0.25, gm.y + bob - 3, rx * 0.35, 2.5, 0, 0, TAU);
+        g.fill();
+        continue;
+      }
       const sz = gm.heart ? 26 : gm.v >= 20 ? 26 : gm.v >= 5 ? 22 : 17;
       g.drawImage(gm.heart ? this.heart : this.gem(gm.rgb), gm.x - sz / 2, gm.y - sz / 2 + bob, sz, sz);
+    }
+
+    for (const sh of w.shrooms) {
+      if (sh.x < x0 || sh.x > x1 || sh.y < y0 || sh.y > y1) continue;
+      const sp = this.decor.mushroom;
+      const k = 1.3 + 0.05 * Math.sin(sh.t * 3);
+      g.globalCompositeOperation = "lighter";
+      drawGlow(g, "255,150,235", sh.x, sh.y - 20, 80 + 8 * Math.sin(sh.t * 3), 0.5 + 0.2 * Math.sin(sh.t * 3));
+      g.globalCompositeOperation = "source-over";
+      g.drawImage(sp, sh.x - (sp.width * k) / 2, sh.y - sp.height * k + 10, sp.width * k, sp.height * k);
     }
 
     g.fillStyle = "rgba(2,0,12,.35)";
@@ -210,6 +236,31 @@ export class Renderer {
         drawGlow(g, C.white, s.x, s.y, s.r * 1.1, 1);
       }
     }
+    for (const ar of w.arcs) {
+      const p = ar.t / ar.max;
+      const k = 1 - p;
+      const a0 = ar.a - SLASH_HALF;
+      const a1 = a0 + SLASH_HALF * 2 * Math.min(1, p * 2.2 + 0.3);
+      const R = SLASH_R * (0.7 + 0.3 * p);
+      g.fillStyle = `rgba(${C.cyan},${0.2 * k})`;
+      g.beginPath();
+      g.moveTo(h.x, h.y + 10);
+      g.arc(h.x, h.y + 10, R, a0, a1);
+      g.closePath();
+      g.fill();
+      g.lineCap = "round";
+      g.strokeStyle = `rgba(${C.cyan},${0.85 * k})`;
+      g.lineWidth = 50 * k + 8;
+      g.beginPath();
+      g.arc(h.x, h.y + 10, R, a0, a1);
+      g.stroke();
+      g.strokeStyle = `rgba(255,255,255,${0.95 * k})`;
+      g.lineWidth = 12 * k + 3;
+      g.beginPath();
+      g.arc(h.x, h.y + 10, R, a0, a1);
+      g.stroke();
+      g.lineCap = "butt";
+    }
     for (const wv of w.waves) {
       const k = 1 - wv.r / wv.max;
       g.strokeStyle = `rgba(${C.ice},${0.2 * k})`;
@@ -251,6 +302,22 @@ export class Renderer {
     const sx = 1 - (sy - 1) * 0.8 + (h.dashT > 0 ? 0.08 : 0);
     const blink = h.inv > 0 && h.dashT <= 0 ? (Math.floor(t * 18) % 2 ? 0.35 : 0.9) : 1;
     this.drawHeroSprite(g, h.x, h.y + 50 + bob, h.face, blink, (h.vx / 235) * 0.06, sx, sy);
+    if (h.parryT > 0) {
+      const k = h.parryT / 0.28;
+      g.globalCompositeOperation = "lighter";
+      drawGlow(g, C.white, h.x, h.y + 10, 120, 0.5 * k + 0.2);
+      g.strokeStyle = `rgba(${C.cyan},${0.5 + 0.5 * k})`;
+      g.lineWidth = 5;
+      g.beginPath();
+      g.arc(h.x, h.y + 10, 70 + (1 - k) * 28, 0, TAU);
+      g.stroke();
+      g.strokeStyle = `rgba(255,255,255,${k})`;
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(h.x, h.y + 10, 60 + (1 - k) * 28, 0, TAU);
+      g.stroke();
+      g.globalCompositeOperation = "source-over";
+    }
     if (h.dashT > 0 || w.hitstop > 0) {
       g.globalCompositeOperation = "lighter";
       drawGlow(g, C.cyan, h.x, h.y, 70, 0.25);

@@ -2,7 +2,7 @@ import { cardById, cardDesc, type Card } from "./data";
 import { FONT } from "./fx";
 import type { Game } from "./index";
 import { C, H, HERO_H, TAU, W, drawGlow, fmtTime, glow, mk } from "./util";
-import { WIN_TIME } from "./world";
+import { PARRY_CD, SLASH_CD, WIN_TIME, type Cine } from "./world";
 
 type G = CanvasRenderingContext2D;
 
@@ -166,7 +166,7 @@ export function drawTitle(G: Game, g: G, t: number) {
   if (G.best.time > 0) txt(g, `최고 기록  ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치`, x, 622, 17, "#ffe27a", "left", 700);
   if (G.help) {
     panel(g, x, 640, 520, 62, C.violet, 0.85);
-    txt(g, "이동 WASD · 방향키   대시 Space · Shift   일시정지 Esc   전체화면 F   소리 M", x + 16, 671, 16, "#fff", "left", 600);
+    txt(g, "이동 WASD   대시 Space   베기 좌클릭   패링 우클릭   채집 E   진동 V", x + 16, 671, 16, "#fff", "left", 600);
   } else txt(g, "Enter 또는 Space 로도 시작해요", x, 680, 15, "#9a92d8", "left", 600);
   if (G.loading) txt(g, "불러오는 중…", W / 2, H / 2, 30, "#fff", "center");
 }
@@ -204,6 +204,16 @@ export function drawHud(G: Game, g: G, overlay = false) {
   outlined(g, `Lv.${h.lvl}`, 18, 38, 24, "#fff", "left");
   outlined(g, fmtTime(Math.min(w.time, WIN_TIME)), W / 2, 40, 38, "#fff");
   outlined(g, `처치 ${h.kills}`, W - 18, 38, 22, "#ffe27a", "right");
+  g.fillStyle = "#c98a0a";
+  g.beginPath();
+  g.arc(27, 72, 10, 0, TAU);
+  g.fill();
+  g.fillStyle = "#ffd84a";
+  g.beginPath();
+  g.arc(27, 72, 8, 0, TAU);
+  g.fill();
+  outlined(g, `${h.cash}`, 44, 73, 22, "#ffe27a", "left");
+  if (!overlay) shroomMarks(G, g);
 
   const boss = overlay ? undefined : w.enemies.find((e) => e.boss && !e.dead);
   if (boss) {
@@ -250,7 +260,17 @@ export function drawHud(G: Game, g: G, overlay = false) {
   g.fillRect(126, H - 60, 310, 10);
   g.fillStyle = dc >= 1 ? "#7ae8ff" : "#4a7ab0";
   g.fillRect(126, H - 60, 310 * dc, 10);
-  txt(g, dc >= 1 ? "대시 준비 완료 (Space)" : "대시 충전 중…", 126, H - 36, 13, "#b9b0ff", "left", 700);
+  const chip = (label: string, x: number, frac: number) => {
+    const ready = frac >= 1;
+    txt(g, label, x, H - 36, 13, ready ? "#e8e2ff" : "#7a72a8", "left", 700);
+    g.fillStyle = "rgba(0,0,0,.6)";
+    g.fillRect(x, H - 26, 92, 4);
+    g.fillStyle = ready ? "#7ae8ff" : "#4a7ab0";
+    g.fillRect(x, H - 26, 92 * Math.max(0, Math.min(1, frac)), 4);
+  };
+  chip("대시 Space", 126, dc);
+  chip("베기 좌클릭", 232, 1 - Math.max(0, h.slashCd) / SLASH_CD);
+  chip("패링 우클릭", 338, h.parryT > 0 ? 1 : 1 - Math.max(0, h.parryCd) / PARRY_CD);
 
   let ix = 478;
   const ids = Object.keys(h.weapons).concat(Object.keys(h.passives));
@@ -265,6 +285,69 @@ export function drawHud(G: Game, g: G, overlay = false) {
     txt(g, `Lv${lv}`, ix + 26, H - 24, 13, "#fff", "center", 800);
     ix += 58;
   }
+}
+
+function shroomMarks(G: Game, g: G) {
+  const w = G.world;
+  const h = w.hero;
+  w.shrooms.forEach((s, i) => {
+    const sx = s.x - w.cam.x + W / 2, sy = s.y - w.cam.y + H / 2;
+    if (i === w.near) {
+      outlined(g, "E  채집", sx, sy - 96, 22, "#ffd0f5");
+      return;
+    }
+    if (sx > 30 && sx < W - 30 && sy > 90 && sy < H - 130) return;
+    const a = Math.atan2(s.y - h.y, s.x - h.x);
+    const mx = Math.min(W / 2 - 46, Math.max(-(W / 2 - 46), Math.cos(a) * 2000));
+    const my = Math.min(H / 2 - 150, Math.max(-(H / 2 - 120), Math.sin(a) * 2000));
+    const k = Math.min(Math.abs(mx) / (Math.abs(Math.cos(a)) * 2000 || 1), Math.abs(my) / (Math.abs(Math.sin(a)) * 2000 || 1));
+    const px = W / 2 + Math.cos(a) * 2000 * k, py = H / 2 - 10 + Math.sin(a) * 2000 * k;
+    g.save();
+    g.translate(px, py);
+    g.rotate(a);
+    g.globalCompositeOperation = "lighter";
+    g.globalAlpha = 0.6 + 0.3 * Math.sin(G.t * 6);
+    g.drawImage(glow("255,150,235"), -36, -36, 72, 72);
+    g.globalCompositeOperation = "source-over";
+    g.globalAlpha = 1;
+    g.fillStyle = "#ffb0ee";
+    g.beginPath();
+    g.moveTo(14, 0); g.lineTo(-8, -10); g.lineTo(-8, 10);
+    g.closePath();
+    g.fill();
+    g.restore();
+  });
+}
+
+export function drawCine(g: G, c: Cine) {
+  const t = c.t;
+  const open = Math.min(1, t / 0.5) * Math.min(1, (c.dur - t) / 0.5);
+  const bar = 96 * Math.max(0, open);
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, W, bar);
+  g.fillRect(0, H - bar, W, bar);
+  g.fillStyle = `rgba(120,0,30,${0.22 * Math.max(0, open)})`;
+  g.fillRect(0, bar, W, H - bar * 2);
+  if (t < 1.4) {
+    g.globalAlpha = Math.sin(t * 16) > 0 ? 1 : 0.25;
+    outlined(g, "경고", W / 2, bar + 56, 44, "#ff5a70");
+    g.globalAlpha = 1;
+  }
+  const a = Math.max(0, Math.min(1, (t - 0.9) / 0.5)) * Math.min(1, (c.dur - t) / 0.4);
+  if (a > 0) {
+    g.save();
+    g.globalAlpha = a;
+    const sc = 1 + (1 - Math.min(1, (t - 0.9) / 0.5)) * 0.25;
+    g.translate(W / 2, H - bar - 120);
+    g.scale(sc, sc);
+    g.globalCompositeOperation = "lighter";
+    g.drawImage(glow(C.red), -420, -90, 840, 180);
+    g.globalCompositeOperation = "source-over";
+    outlined(g, c.title, 0, 0, 78, "#ffd0d6");
+    txt(g, c.sub, 0, 58, 22, "#ffb0b8", "center", 700);
+    g.restore();
+  }
+  if (t > 0.8) txt(g, "Enter · 클릭으로 건너뛰기", W - 24, H - 22, 14, "#c9c2ff", "right", 600);
 }
 
 function card(G: Game, g: G, c: Card, i: number, x: number, y: number, w: number, h: number, t: number) {
@@ -326,7 +409,13 @@ export function drawLevelUp(G: Game, g: G, t: number) {
   txt(g, "마음에 드는 힘을 하나 골라요  ·  1 2 3 또는 ← → Enter", 810, 150, 17, "#c9c2ff", "center", 600);
   const cw = 262, gap = 22, x0 = 810 - (cw * 3 + gap * 2) / 2;
   G.world.choices.forEach((c, i) => card(G, g, c, i, x0 + i * (cw + gap), 190, cw, 340, t));
-  if (G.world.pending > 1) txt(g, `남은 선택 ${G.world.pending - 1}번`, 810, 580, 18, "#ffe27a", "center", 800);
+  const w = G.world;
+  const cost = w.rerollCost;
+  const can = w.hero.cash >= cost;
+  btn(G, g, 810 - 160, 560, 320, 54, `다시 뽑기 (R) · 캐시 ${cost}`, () => G.reroll(), can, 20);
+  if (G.rerollFail > 0) txt(g, "캐시가 모자라요", 810, 636, 18, "#ff8aa0", "center", 800);
+  else txt(g, `보유 캐시 ${w.hero.cash}`, 810, 636, 18, "#ffe27a", "center", 800);
+  if (w.pending > 1) txt(g, `남은 선택 ${w.pending - 1}번`, 810, 672, 18, "#ffe27a", "center", 800);
 }
 
 export function drawPause(G: Game, g: G) {

@@ -14,7 +14,10 @@ export interface Shot {
   x: number; y: number; vx: number; vy: number; dmg: number; pierce: number; life: number; r: number;
   hostile: boolean; rgb: string; hits: Enemy[]; homing: number;
 }
-export interface Gem { x: number; y: number; v: number; rgb: string; magnet: boolean; vs: number; t: number; heart: boolean }
+export interface Gem { x: number; y: number; v: number; rgb: string; magnet: boolean; vs: number; t: number; heart: boolean; coin: boolean }
+export interface Shroom { x: number; y: number; t: number }
+export interface Arc { a: number; t: number; max: number }
+export interface Cine { t: number; dur: number; x: number; y: number; title: string; sub: string; slam: boolean }
 export interface Strike { x: number; y: number; t: number; delay: number; r: number; dmg: number; kind: "meteor" | "slam"; hit: boolean }
 export interface Wave { x: number; y: number; r: number; max: number; speed: number; dmg: number; hits: Enemy[] }
 export interface Decal { x: number; y: number; r: number; life: number; max: number; rgb: string }
@@ -24,7 +27,17 @@ export interface HeroState {
   dashT: number; dashCd: number; dashDx: number; dashDy: number; ghostT: number;
   lvl: number; xp: number; xpNext: number; kills: number; anim: number;
   weapons: Record<string, number>; passives: Record<string, number>; cd: Record<string, number>;
+  cash: number; rerolls: number; slashCd: number; parryT: number; parryCd: number; parryFx: number;
 }
+export const SLASH_R = 150;
+export const SLASH_HALF = 1.05;
+export const PARRY_TIME = 0.28;
+export const PARRY_CD = 1.2;
+export const SLASH_CD = 0.42;
+const BOSS_INTRO: Record<string, [string, string]> = {
+  king: ["슬라임 킹", "끈적이는 왕좌의 주인이 깨어났어요"],
+  eye: ["공허의 눈", "달을 삼키는 시선이 당신을 찾고 있어요"],
+};
 
 export const HEAL_CARD: Card = { id: "heal", kind: "passive", name: "회복 간식", max: 1, rgb: C.red, desc: ["체력을 40% 회복해요"] };
 export const WIN_TIME = 600;
@@ -57,7 +70,13 @@ export class World {
   blades: { x: number; y: number; a: number }[] = [];
   timers: { t: number; fn: () => void }[] = [];
   bladeAng = 0;
-  input = { x: 0, y: 0, dash: false };
+  input = { x: 0, y: 0, dash: false, slash: false, parry: false, gather: false, aim: false, ax: 0, ay: 0 };
+  shrooms: Shroom[] = [];
+  arcs: Arc[] = [];
+  cine: Cine | null = null;
+  near = -1;
+  shroomT = 12;
+  rumble: (power: number, ms: number) => void = () => {};
   cam = { x: 0, y: 0 };
   time = 0;
   state: "play" | "dead" | "won" = "play";
@@ -84,7 +103,10 @@ export class World {
     this.hero = {
       x: 0, y: 0, vx: 0, vy: 0, hp: 100, maxHp: 100, face: 1, inv: 0, dashT: 0, dashCd: 0, dashDx: 1, dashDy: 0, ghostT: 0,
       lvl: 1, xp: 0, xpNext: xpFor(1), kills: 0, anim: 0, weapons: { bolt: 1 }, passives: {}, cd: {},
+      cash: 0, rerolls: 0, slashCd: 0, parryT: 0, parryCd: 0, parryFx: 0,
     };
+    this.shrooms = []; this.arcs = []; this.cine = null; this.near = -1; this.shroomT = 12;
+    this.input.slash = false; this.input.parry = false; this.input.gather = false;
     this.enemies = []; this.shots = []; this.gems = []; this.strikes = []; this.waves = [];
     this.decals = []; this.ghosts = []; this.blades = []; this.timers = [];
     this.time = startAt; this.state = "play"; this.endT = 0; this.pending = 0; this.choices = [];
@@ -177,9 +199,14 @@ export class World {
         const e = this.spawnEnemy(t, h.x + (i ? 260 : -260), h.y - 430, ev.both ? 0.9 : 1);
         this.fx.ring(e.x, e.y, 20, 260, 0.9, ENEMIES[t].rgb, 8);
       });
-      this.say(`경고! ${types.map((t) => ENEMIES[t].name).join(" · ")} 출현`, C.red);
+      const names = types.map((t) => BOSS_INTRO[t]);
+      const bs = this.enemies.slice(-types.length);
+      this.cine = {
+        t: 0, dur: 3.8, slam: false,
+        x: bs.reduce((a, b) => a + b.x, 0) / bs.length, y: bs.reduce((a, b) => a + b.y, 0) / bs.length,
+        title: names.map((n) => n[0]).join(" · "), sub: ev.both ? "두 재앙이 함께 나타났어요" : names[0][1],
+      };
       this.fx.flash(C.red, 0.4);
-      this.fx.shake(0.5);
       this.snd.play("warn");
     }
   }
@@ -202,7 +229,9 @@ export class World {
   hurtHero(dmg: number) {
     const h = this.hero;
     if (h.inv > 0 || this.state !== "play") return;
+    if (h.parryT > 0) { this.parrySuccess(); return; }
     h.hp -= dmg;
+    this.rumble(Math.min(1, 0.45 + dmg / 40), 260);
     h.inv = 0.85;
     this.fx.shake(0.55);
     this.fx.flash(C.red, 0.4);
@@ -224,12 +253,13 @@ export class World {
     }
   }
 
-  dropGem(x: number, y: number, v: number, heart = false) {
-    const rgb = heart ? C.red : v >= 20 ? C.pink : v >= 5 ? C.green : C.cyan;
-    this.gems.push({ x, y, v, rgb, magnet: false, vs: 0, t: rand(0, 6), heart });
+  dropGem(x: number, y: number, v: number, heart = false, coin = false) {
+    const rgb = coin ? C.gold : heart ? C.red : v >= 20 ? C.pink : v >= 5 ? C.green : C.cyan;
+    this.gems.push({ x, y, v, rgb, magnet: false, vs: 0, t: rand(0, 6), heart, coin });
     if (this.gems.length > 420) {
       const g = this.gems.shift()!;
-      if (!g.heart) this.hero.xp += g.v * this.xpMul;
+      if (g.coin) this.hero.cash += g.v;
+      else if (!g.heart) this.hero.xp += g.v * this.xpMul;
     }
   }
 
@@ -246,6 +276,8 @@ export class World {
     if (e.boss) {
       for (let i = 0; i < 16; i++) this.dropGem(e.x + rand(-90, 90), e.y + rand(-90, 90), e.xp / 8);
       this.dropGem(e.x, e.y, 0, true);
+      for (let i = 0; i < 8; i++) this.dropGem(e.x + rand(-80, 80), e.y + rand(-80, 80), 4, false, true);
+      this.rumble(0.9, 450);
       for (let i = 0; i < 5; i++) f.ring(e.x, e.y, 10, 150 + i * 130, 0.7 + i * 0.15, i % 2 ? C.white : d.rgb, 8);
       f.burst(e.x, e.y, d.rgb, 120, 800, 1.3, 7);
       f.shake(1);
@@ -256,6 +288,7 @@ export class World {
       this.say("보스를 쓰러뜨렸어요!", C.gold);
     } else {
       this.dropGem(e.x, e.y, e.xp);
+      if (Math.random() < (e.big ? 0.6 : 0.1)) this.dropGem(e.x - 8, e.y + 4, e.big ? 4 : 1, false, true);
       if (Math.random() < (e.type === "golem" ? 0.25 : 0.005)) this.dropGem(e.x + 10, e.y, 0, true);
       if (e.big) f.shake(0.25);
     }
@@ -291,6 +324,18 @@ export class World {
     }
     while (out.length < 3) out.push(HEAL_CARD);
     this.choices = out;
+  }
+
+  get rerollCost() { return 10 + 5 * this.hero.rerolls; }
+
+  reroll() {
+    const c = this.rerollCost;
+    if (this.hero.cash < c) return false;
+    this.hero.cash -= c;
+    this.hero.rerolls++;
+    this.rollChoices();
+    this.snd.play("card", 1.4);
+    return true;
   }
 
   choose(i: number) {
@@ -346,6 +391,219 @@ export class World {
     const reg = 0.6 * (h.passives.regen || 0);
     if (reg) h.hp = Math.min(h.maxHp, h.hp + reg * dt);
     if (Math.random() < dt * 22) this.fx.emit(h.x + rand(-16, 16), h.y + rand(30, 56), rand(-12, 12), rand(-40, -10), 0.9, 2.4, Math.random() < 0.5 ? C.violet : C.cyan, 1, 0);
+  }
+
+  aimAngle() {
+    const h = this.hero;
+    const i = this.input;
+    if (i.aim) return Math.atan2(i.ay - h.y, i.ax - h.x);
+    const t = this.nearest(h.x, h.y, 1, 320)[0];
+    if (t) return Math.atan2(t.y - h.y, t.x - h.x);
+    return h.face > 0 ? 0 : Math.PI;
+  }
+
+  private combat(dt: number) {
+    const h = this.hero;
+    const inp = this.input;
+    h.slashCd -= dt;
+    h.parryCd -= dt;
+    h.parryFx -= dt;
+    if (h.parryT > 0) {
+      h.parryT -= dt;
+      this.parryShots();
+    }
+    if (inp.parry) {
+      inp.parry = false;
+      if (h.parryCd <= 0 && h.parryT <= 0) {
+        h.parryT = PARRY_TIME;
+        h.parryCd = PARRY_CD;
+        this.fx.ring(h.x, h.y, 20, 120, 0.25, C.cyan, 4);
+        this.snd.play("blade", 0.6);
+      }
+    }
+    if (inp.slash && h.slashCd <= 0 && h.parryT <= 0) this.slash();
+    for (let i = this.arcs.length - 1; i >= 0; i--) if ((this.arcs[i].t += dt) >= this.arcs[i].max) this.arcs.splice(i, 1);
+  }
+
+  private slash() {
+    const h = this.hero;
+    const a = this.aimAngle();
+    h.slashCd = SLASH_CD * this.cdMul;
+    if (Math.abs(Math.cos(a)) > 0.25) h.face = Math.cos(a) > 0 ? 1 : -1;
+    if (h.dashT <= 0) { h.vx += Math.cos(a) * 240; h.vy += Math.sin(a) * 240; }
+    this.arcs.push({ a, t: 0, max: 0.22 });
+    this.snd.play("blade", 0.55);
+    const dmg = 22 + h.lvl * 1.2;
+    let hit = 0;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const dx = e.x - h.x, dy = e.y - h.y, d = Math.hypot(dx, dy);
+      if (d > SLASH_R + e.r) continue;
+      let da = Math.atan2(dy, dx) - a;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) > SLASH_HALF + Math.atan2(e.r, Math.max(d, 1))) continue;
+      const k = 560 / (d || 1);
+      this.hurtEnemy(e, dmg, { kx: dx * k, ky: dy * k });
+      this.fx.burst(e.x, e.y, C.cyan, 6, 300, 0.3, 3, true);
+      hit++;
+    }
+    for (const s of this.shots) {
+      if (!s.hostile) continue;
+      const dx = s.x - h.x, dy = s.y - h.y;
+      if (Math.hypot(dx, dy) > SLASH_R + 20) continue;
+      let da = Math.atan2(dy, dx) - a;
+      da = Math.atan2(Math.sin(da), Math.cos(da));
+      if (Math.abs(da) > SLASH_HALF) continue;
+      s.life = 0;
+      this.fx.burst(s.x, s.y, s.rgb, 6, 200, 0.3, 3, true);
+    }
+    if (hit) {
+      this.hitstop = Math.max(this.hitstop, 0.035);
+      this.fx.shake(0.12);
+      this.rumble(0.25, 70);
+    }
+  }
+
+  private parryShots() {
+    const h = this.hero;
+    let ok = false;
+    for (const s of this.shots) {
+      if (!s.hostile || Math.hypot(s.x - h.x, s.y - h.y) > 115) continue;
+      const a = this.aimAngle();
+      const sp = Math.max(520, Math.hypot(s.vx, s.vy)) * 1.15;
+      s.vx = Math.cos(a) * sp;
+      s.vy = Math.sin(a) * sp;
+      s.hostile = false;
+      s.dmg = s.dmg * 3 + 30;
+      s.pierce = 3;
+      s.hits = [];
+      s.life = 1.6;
+      s.rgb = C.cyan;
+      s.homing = 2;
+      s.r = Math.max(s.r, 10);
+      ok = true;
+    }
+    if (ok) this.parrySuccess();
+  }
+
+  private parrySuccess() {
+    const h = this.hero;
+    const f = this.fx;
+    h.inv = Math.max(h.inv, 0.7);
+    h.parryCd = Math.min(h.parryCd, 0.35);
+    h.dashCd = Math.max(0, h.dashCd - 0.7);
+    if (h.parryFx > 0) return;
+    h.parryFx = 0.2;
+    this.hitstop = Math.max(this.hitstop, 0.09);
+    this.rumble(0.6, 150);
+    f.shake(0.35);
+    f.flash(C.white, 0.22);
+    f.ring(h.x, h.y, 10, 240, 0.4, C.white, 7);
+    f.ring(h.x, h.y, 10, 170, 0.5, C.cyan, 5);
+    f.burst(h.x, h.y, C.white, 26, 520, 0.5, 4, true);
+    f.text(h.x, h.y - 84, "패링!", "#bff4ff", 34);
+    this.snd.play("zap");
+    const dmg = 20 + h.lvl * 1.5;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const dx = e.x - h.x, dy = e.y - h.y, d = Math.hypot(dx, dy);
+      if (d > 210 + e.r) continue;
+      const k = 520 / (d || 1);
+      this.hurtEnemy(e, dmg, { kx: dx * k, ky: dy * k });
+    }
+    for (let i = 0; i < 2; i++) this.dropGem(h.x + rand(-40, 40), h.y + rand(-30, 30), 2, false, true);
+  }
+
+  private updateShrooms(dt: number) {
+    const h = this.hero;
+    this.shroomT -= dt;
+    if (this.shroomT <= 0) {
+      if (this.shrooms.length < 3) {
+        const a = rand(0, TAU), d = rand(280, 520);
+        const x = h.x + Math.cos(a) * d, y = h.y + Math.sin(a) * d * 0.8;
+        this.shrooms.push({ x, y, t: rand(0, 6) });
+        this.fx.ring(x, y, 6, 90, 0.6, "255,140,230", 4);
+      }
+      this.shroomT = rand(20, 30);
+    }
+    this.near = -1;
+    let best = 74;
+    for (let i = this.shrooms.length - 1; i >= 0; i--) {
+      const s = this.shrooms[i];
+      s.t += dt;
+      const d = Math.hypot(s.x - h.x, s.y - h.y);
+      if (d > 1700) { this.shrooms.splice(i, 1); continue; }
+      if (d < best) { best = d; this.near = i; }
+      if (Math.random() < dt * 4) this.fx.emit(s.x + rand(-18, 18), s.y - rand(10, 40), rand(-8, 8), rand(-36, -14), 0.9, 2.6, "255,150,235", 1, 0);
+    }
+    if (this.input.gather) {
+      this.input.gather = false;
+      if (this.near >= 0) this.gather(this.near);
+    }
+  }
+
+  private gather(i: number) {
+    const s = this.shrooms.splice(i, 1)[0];
+    const h = this.hero;
+    const f = this.fx;
+    const pink = "255,150,235";
+    f.burst(s.x, s.y - 10, pink, 22, 320, 0.7, 4);
+    f.ring(s.x, s.y, 8, 110, 0.5, pink, 5);
+    this.near = -1;
+    const r = Math.random();
+    if (r < 0.38) {
+      const n = 4 + Math.floor(Math.random() * 3);
+      for (let k = 0; k < n; k++) this.dropGem(s.x + rand(-30, 30), s.y + rand(-30, 10), 3, false, true);
+      f.text(s.x, s.y - 50, "캐시 발견!", "#ffe27a", 26);
+      this.snd.play("heal");
+    } else if (r < 0.68) {
+      const gain = Math.round(h.xpNext * rand(0.3, 0.45));
+      h.xp += gain;
+      f.text(s.x, s.y - 50, `경험치 +${gain}`, "#7ae8ff", 26);
+      f.burst(s.x, s.y - 10, C.cyan, 20, 300, 0.6, 4);
+      this.snd.play("level");
+    } else if (r < 0.82) {
+      this.pending++;
+      f.flash(C.gold, 0.35);
+      f.burst(s.x, s.y - 10, C.gold, 40, 460, 0.9, 5);
+      this.say("행운! 스킬 카드를 하나 얻었어요", C.gold);
+      this.snd.play("level");
+    } else {
+      const tb = spawnTable(this.time);
+      let sum = 0;
+      for (const [, w] of tb) sum += w;
+      const n = 8;
+      for (let k = 0; k < n; k++) {
+        let q = rand(0, sum);
+        let type = tb[0][0];
+        for (const [t, w] of tb) { if ((q -= w) <= 0) { type = t; break; } }
+        const a = (k / n) * TAU;
+        const x = h.x + Math.cos(a) * 230, y = h.y + Math.sin(a) * 170;
+        this.spawnEnemy(type, x, y);
+        f.burst(x, y, ENEMIES[type].rgb, 5, 180, 0.5, 4);
+      }
+      f.flash(C.pink, 0.3);
+      f.shake(0.3);
+      this.say("독버섯이었어요! 몬스터가 튀어나와요", C.pink);
+      this.snd.play("warn");
+    }
+  }
+
+  private updateCine(dt: number) {
+    const c = this.cine!;
+    c.t += dt;
+    this.cam.x += (c.x - this.cam.x) * Math.min(1, dt * 3.2);
+    this.cam.y += (c.y - this.cam.y) * Math.min(1, dt * 3.2);
+    if (!c.slam && c.t > 0.7) {
+      c.slam = true;
+      this.fx.shake(0.9);
+      this.fx.flash(C.white, 0.5);
+      for (let i = 0; i < 3; i++) this.fx.ring(c.x, c.y, 20, 260 + i * 140, 0.7 + i * 0.15, i % 2 ? C.white : C.red, 8);
+      this.snd.play("boom");
+      this.rumble(0.8, 420);
+    }
+    this.fx.update(dt);
+    if (c.t >= c.dur) this.cine = null;
   }
 
   private updateShots(dt: number) {
@@ -482,7 +740,13 @@ export class World {
         g.y += (dy / d) * g.vs * dt;
       }
       if (d < 26) {
-        if (g.heart) {
+        if (g.coin) {
+          h.cash += g.v;
+          this.gemCombo++;
+          this.gemT = 0.45;
+          this.snd.play("gem", 1.5 + Math.min(0.6, this.gemCombo * 0.04));
+          this.fx.burst(g.x, g.y, C.gold, 4, 160, 0.35, 3);
+        } else if (g.heart) {
           h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.25);
           this.fx.text(h.x, h.y - 70, "+회복", "#7dffb0", 22);
           this.fx.burst(h.x, h.y, C.red, 14, 260, 0.6, 4);
@@ -527,6 +791,10 @@ export class World {
       f.update(dt);
       return;
     }
+    if (this.cine) {
+      this.updateCine(dt);
+      return;
+    }
     if (this.hitstop > 0) {
       this.hitstop -= dt;
       f.update(dt * 0.15);
@@ -538,6 +806,8 @@ export class World {
       if ((this.timers[i].t -= dt) <= 0) { const t = this.timers[i]; this.timers.splice(i, 1); t.fn(); }
     }
     this.moveHero(dt);
+    this.combat(dt);
+    this.updateShrooms(dt);
     while (this.evIdx < EVENTS.length && this.time >= EVENTS[this.evIdx].t) this.runEvent(EVENTS[this.evIdx++]);
     const t = this.time;
     this.acc += dt * (1.7 + (t / 60) * 1.5 + (t > 420 ? ((t - 420) / 60) * 1.4 : 0));

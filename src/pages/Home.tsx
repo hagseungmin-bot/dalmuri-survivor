@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Game } from "../game";
 
-const HINTS = ["이동 WASD · 방향키", "대시 Space · Shift", "일시정지 Esc", "전체화면 F", "소리 M"];
+const HINTS = ["이동 WASD", "대시 Space", "베기 좌클릭", "패링 우클릭", "채집 E", "일시정지 Esc", "전체화면 F", "소리 M"];
 
 export default function Home() {
   const ref = useRef<HTMLCanvasElement>(null);
