@@ -1,3 +1,4 @@
+import type { Card } from "./data";
 import { C } from "./util";
 
 export interface Sword {
@@ -64,3 +65,29 @@ export interface Save {
   sword: string;
   perks: Record<string, number>;
 }
+
+// 타이틀 상점은 지금 꺼 둬요. 켜면 영구 캐시·산 칼·패시브가 다시 쓰여요.
+export const SHOP_ENABLED = false;
+
+export const SWORD_TIERS: string[][] = [[], ["iron", "fire", "ice", "poison"], ["thunder", "vampire", "great"], ["moon"]];
+
+const shuffle = <T,>(a: T[]) => {
+  const b = [...a];
+  for (let i = b.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [b[i], b[j]] = [b[j], b[i]];
+  }
+  return b;
+};
+
+// 단계(1~3)에 맞는 칼 3자루. 지금 든 칼은 빼고 보여 줘요.
+export function swordChoices(tier: number, cur: string): Sword[] {
+  const t = Math.min(3, Math.max(1, tier));
+  let ids = t === 3 ? ["moon", ...shuffle(SWORD_TIERS[2]).slice(0, 2)] : shuffle(SWORD_TIERS[t]);
+  ids = ids.filter((id) => id !== cur).slice(0, 3);
+  for (let k = t - 1; ids.length < 3 && k >= 1; k--)
+    for (const id of shuffle(SWORD_TIERS[k])) if (ids.length < 3 && id !== cur && !ids.includes(id)) ids.push(id);
+  return ids.map(swordById);
+}
+
+export const swordCard = (sw: Sword): Card => ({ id: sw.id, kind: "sword", name: sw.name, max: 1, rgb: sw.rgb, desc: [sw.desc] });

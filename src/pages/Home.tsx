@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Game } from "../game";
 
-const HINTS = ["이동 WASD", "대시 Space", "베기 좌클릭", "패링 우클릭", "채집 E", "일시정지 Esc", "전체화면 F", "소리 M"];
-
 export default function Home() {
   const ref = useRef<HTMLCanvasElement>(null);
   const [touchOnly] = useState(() => matchMedia("(hover: none) and (pointer: coarse)").matches);
 
   useEffect(() => {
-    const game = new Game(ref.current!);
+    const game = new Game(ref.current!, { downloadUrl: "/dalmuri-survivor.html" });
     return () => game.dispose();
   }, []);
 
@@ -25,19 +23,7 @@ export default function Home() {
         {touchOnly ? (
           <span>이 게임은 PC 키보드로 즐겨요. PC에서 열어 주세요.</span>
         ) : (
-          <>
-            {HINTS.map((h) => (
-              <span key={h}>{h}</span>
-            ))}
-            <a
-              href="/dalmuri-survivor.html"
-              download="dalmuri-survivor.html"
-              onClick={(e) => e.currentTarget.blur()}
-              className="text-[#c9c2ff] underline underline-offset-2 hover:text-white"
-            >
-              내 PC에 내려받기
-            </a>
-          </>
+          <span>Esc 로 일시정지 · 설정</span>
         )}
       </div>
     </main>

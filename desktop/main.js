@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu } = require("electron");
+const { app, BrowserWindow, Menu, session } = require("electron");
 const path = require("path");
 
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
@@ -21,4 +21,7 @@ function createWindow() {
 }
 
 app.whenReady().then(createWindow);
-app.on("window-all-closed", () => app.quit());
+app.on("window-all-closed", () => {
+  session.defaultSession.flushStorageData();
+  app.quit();
+});
