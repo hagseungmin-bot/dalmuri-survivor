@@ -3,7 +3,7 @@ import { FONT } from "./fx";
 import type { Game } from "./index";
 import { swordById, type Sword } from "./shop";
 import { C, H, HERO_H, TAU, W, drawGlow, fmtTime, glow, mk } from "./util";
-import { PARRY_CD, WIN_TIME, type Cine } from "./world";
+import { MAX_FLOOR, PARRY_CD, WIN_TIME, type Cine } from "./world";
 
 type G = CanvasRenderingContext2D;
 
@@ -176,6 +176,8 @@ export function titleArt() {
   return c;
 }
 
+const BOSS_NAME: Record<string, string> = { king: "슬라임 킹", queen: "슬라임 퀸" };
+
 export function drawHud(G: Game, g: G, overlay = false) {
   const w = G.world;
   const h = w.hero;
@@ -194,6 +196,7 @@ export function drawHud(G: Game, g: G, overlay = false) {
   g.globalCompositeOperation = "source-over";
   outlined(g, `Lv.${h.lvl}`, 18, 38, 24, "#fff", "left");
   outlined(g, fmtTime(Math.min(w.time, WIN_TIME)), W / 2, 40, 38, "#fff");
+  outlined(g, `${w.floor}층`, W / 2 - 74, 40, 26, "#ffe27a", "right");
   outlined(g, `처치 ${h.kills}`, W - 18, 38, 22, "#ffe27a", "right");
   g.fillStyle = "#c98a0a";
   g.beginPath();
@@ -206,16 +209,18 @@ export function drawHud(G: Game, g: G, overlay = false) {
   outlined(g, `${h.cash}`, 44, 73, 22, "#ffe27a", "left");
   if (!overlay) shroomMarks(G, g);
 
-  const boss = overlay ? undefined : w.enemies.find((e) => e.boss && !e.dead);
-  if (boss) {
-    const bw = 560;
-    panel(g, W / 2 - bw / 2 - 10, 66, bw + 20, 46, C.red, 0.7);
-    txt(g, boss.type === "king" ? "슬라임 킹" : "공허의 눈", W / 2, 78, 15, "#ffb0b8", "center", 800);
+  const bosses = overlay ? [] : w.enemies.filter((e) => e.boss && !e.dead).slice(0, 2);
+  const boss = bosses.length > 0;
+  bosses.forEach((b, i) => {
+    const bw = bosses.length > 1 ? 400 : 560;
+    const cx = bosses.length > 1 ? W / 2 + (i ? 215 : -215) : W / 2;
+    panel(g, cx - bw / 2 - 10, 66, bw + 20, 46, C.red, 0.7);
+    txt(g, BOSS_NAME[b.type] || "보스", cx, 78, 15, "#ffb0b8", "center", 800);
     g.fillStyle = "rgba(0,0,0,.6)";
-    g.fillRect(W / 2 - bw / 2, 92, bw, 12);
+    g.fillRect(cx - bw / 2, 92, bw, 12);
     g.fillStyle = "#ff4a64";
-    g.fillRect(W / 2 - bw / 2, 92, bw * Math.max(0, boss.hp / boss.maxHp), 12);
-  }
+    g.fillRect(cx - bw / 2, 92, bw * Math.max(0, b.hp / b.maxHp), 12);
+  });
 
   if (w.banner.t > 0 && !overlay) {
     g.globalAlpha = Math.min(1, w.banner.t * 2);
@@ -400,10 +405,14 @@ export function drawLevelUp(G: Game, g: G, t: number) {
   g.fillStyle = "rgba(4,2,20,.8)";
   g.fillRect(0, 0, W, H);
   drawHeroPortrait(G, g, 214, 596, 470, t);
-  outlined(g, sword ? "새 칼을 골라요!" : "레벨 업!", 810, 96, 56, sword ? "#ffd0a0" : "#ffe27a");
-  txt(g, sword ? "이번 판 동안 쓸 칼이에요  ·  1 2 3 또는 ← → Enter" : "마음에 드는 힘을 하나 골라요  ·  1 2 3 또는 ← → Enter", 810, 150, 17, "#c9c2ff", "center", 600);
+  outlined(g, sword ? "새 칼을 골라요!" : "정령의 축복", 810, 96, 56, sword ? "#ffd0a0" : "#ffe27a");
+  txt(g, sword ? "이번 판 동안 쓸 칼이에요  ·  1 2 3 또는 ← → Enter" : "레벨 업! 마음에 드는 힘을 하나 골라요  ·  1 2 3 또는 ← → Enter", 810, 150, 17, "#c9c2ff", "center", 600);
   const cw = 262, gap = 22, x0 = 810 - (cw * 3 + gap * 2) / 2;
   w.choices.forEach((c, i) => card(G, g, c, i, x0 + i * (cw + gap), 190, cw, 340, t));
+  if (G.lockT > 0) {
+    g.fillStyle = `rgba(4,2,20,${0.6 * Math.min(1, G.lockT / 0.6)})`;
+    g.fillRect(x0 - 40, 150, cw * 3 + gap * 2 + 80, 410);
+  }
   if (sword) {
     btn(G, g, 810 - 160, 560, 320, 54, "지금 칼 그대로 쓰기 (C)", () => G.skipSword(), false, 20);
     txt(g, `지금 든 칼  ${w.sword.name}`, 810, 636, 18, "#ffe27a", "center", 800);
@@ -420,15 +429,17 @@ export function drawLevelUp(G: Game, g: G, t: number) {
 export function drawPause(G: Game, g: G) {
   g.fillStyle = "rgba(4,2,20,.82)";
   g.fillRect(0, 0, W, H);
-  outlined(g, "일시정지", W / 2, 136, 60, "#fff");
-  txt(g, G.pauseSaved ? "지금까지의 진행을 저장했어요" : "", W / 2, 190, 17, "#9fe8ff", "center", 700);
+  outlined(g, "일시정지", W / 2, 120, 60, "#fff");
+  txt(g, `${G.world.floor}층  ·  ${fmtTime(Math.min(G.world.time, WIN_TIME))}`, W / 2, 174, 20, "#ffe27a", "center", 800);
+  txt(g, G.pauseSaved ? "지금까지의 진행을 저장했어요" : "", W / 2, 202, 16, "#9fe8ff", "center", 700);
   const x = W / 2 - 160;
-  btn(G, g, x, 224, 320, 64, "계속하기", () => G.resume(), true, 26);
+  btn(G, g, x, 228, 320, 64, "계속하기", () => G.resume(), true, 26);
+  btn(G, g, x, 306, 320, 54, "인벤토리 (I)", () => G.openInv("pause"), false, 21);
   const armed = G.isArmed("restart");
-  btn(G, g, x, 304, 320, 56, armed ? "한 번 더 누르면 처음부터" : "다시 시작", () => G.restart(), false, armed ? 20 : 22, { danger: armed });
-  btn(G, g, x, 374, 320, 56, "설정", () => G.openSettings("pause"), false, 22);
-  btn(G, g, x, 444, 320, 56, "저장하고 타이틀로", () => G.toTitle(), false, 22);
-  txt(g, "Esc 로 돌아가요  ·  타이틀의 '이어서 하기'로 다시 이어 할 수 있어요", W / 2, 546, 15, "#9a92d8", "center", 600);
+  btn(G, g, x, 374, 320, 54, armed ? "한 번 더 누르면 1층부터" : "다시 시작", () => G.restart(), false, armed ? 20 : 21, { danger: armed });
+  btn(G, g, x, 442, 320, 54, "설정", () => G.openSettings("pause"), false, 21);
+  btn(G, g, x, 510, 320, 54, "저장하고 타이틀로", () => G.toTitle(), false, 21);
+  txt(g, "Esc 로 돌아가요  ·  타이틀의 '이어서 하기'로 다시 이어 할 수 있어요", W / 2, 604, 15, "#9a92d8", "center", 600);
 }
 
 function statCard(g: G, x: number, y: number, w: number, label: string, value: string, color = "#fff") {
@@ -441,32 +452,38 @@ export function drawEnd(G: Game, g: G, t: number, win: boolean) {
   const w = G.world;
   const time = fmtTime(Math.min(w.time, WIN_TIME));
   const sw = w.sword;
+  const gn = G.gain;
+  const b = G.best;
   g.fillStyle = win ? "rgba(20,14,50,.86)" : "rgba(18,2,14,.88)";
   g.fillRect(0, 0, W, H);
+  const record = G.newBest ? "새 기록이에요!" : b.floor > 0 ? `최고 기록  ${b.floor}층 · ${fmtTime(b.time)} 생존 · ${b.kills}마리 처치` : "";
+  const cashLine = gn.total > 0 ? `이번에 번 캐시  +${gn.total}   (모은 금화 ${gn.cash} · 생존 ${gn.time}${gn.bonus ? ` · 보너스 ${gn.bonus}` : ""})` : "";
 
   if (win) {
     drawHeroPortrait(G, g, 230, 700, 520, t);
     const cx = 840;
-    outlined(g, "밤을 버텨냈어요!", cx, 90, 64, "#ffe27a");
-    panel(g, cx - 260, 150, 520, 300, C.violet, 0.8);
+    outlined(g, "탑의 꼭대기에 올랐어요!", cx, 84, 56, "#ffe27a");
+    txt(g, "소원을 이룬 은빛 엘프의 이야기는 여기까지예요", cx, 134, 18, "#c9c2ff", "center", 700);
+    panel(g, cx - 260, 160, 520, 300, C.violet, 0.8);
     const row = (l: string, v: string, y: number, c = "#fff") => { txt(g, l, cx - 220, y, 21, "#b9b0ff", "left", 700); txt(g, v, cx + 220, y, 26, c, "right", 900); };
-    row("생존 시간", time, 196);
-    row("처치한 몬스터", `${w.hero.kills}마리`, 246);
-    row("도달 레벨", `Lv.${w.hero.lvl}`, 296);
+    row("오른 층", `${MAX_FLOOR}층 완료`, 206, "#ffe27a");
+    row("처치한 몬스터", `${w.hero.kills}마리`, 256);
+    row("도달 레벨", `Lv.${w.hero.lvl}`, 306);
     g.fillStyle = "rgba(255,255,255,.12)";
-    g.fillRect(cx - 220, 330, 440, 1);
-    row("쓴 칼", sw.name, 384, `rgb(${sw.rgb})`);
-    swordIcon(g, sw, cx - 112, 384, 52, t);
-    txt(g, G.newBest ? "새 기록이에요!" : G.best.time > 0 ? `최고 기록  ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치` : "", cx, 500, 20, G.newBest ? "#ffe27a" : "#c9c2ff", "center", 900);
-    btn(G, g, cx - 260, 540, 300, 62, "다시 하기", () => G.startRun(), true, 24);
-    btn(G, g, cx + 60, 540, 200, 62, "타이틀로", () => G.toTitle(), false, 22);
+    g.fillRect(cx - 220, 340, 440, 1);
+    row("쓴 칼", sw.name, 394, `rgb(${sw.rgb})`);
+    swordIcon(g, sw, cx - 112, 394, 52, t);
+    txt(g, record, cx, 494, 19, G.newBest ? "#ffe27a" : "#c9c2ff", "center", 900);
+    txt(g, cashLine, cx, 524, 17, "#ffe27a", "center", 800);
+    btn(G, g, cx - 260, 560, 300, 62, "다시 하기", () => G.startRun(), true, 24);
+    btn(G, g, cx + 60, 560, 200, 62, "타이틀로", () => G.toTitle(), false, 22);
     return;
   }
 
   const d = G.renderer.hero.down;
   const k = 3;
   const dw = d.width * k, dh = d.height * k;
-  const ix = (W - dw) / 2, iy = 288;
+  const ix = (W - dw) / 2, iy = 292;
   g.globalCompositeOperation = "lighter";
   drawGlow(g, "255,90,140", W / 2, iy + dh * 0.65, 560, 0.28);
   g.globalCompositeOperation = "source-over";
@@ -478,13 +495,15 @@ export function drawEnd(G: Game, g: G, t: number, win: boolean) {
   g.drawImage(d, ix, iy, dw, dh);
   g.imageSmoothingEnabled = true;
 
-  outlined(g, "쓰러졌어요…", W / 2, 62, 60, "#ff8aa0");
-  const cw = 238, gap = 16, x0 = (W - (cw * 4 + gap * 3)) / 2;
-  statCard(g, x0, 112, cw, "생존 시간", time);
-  statCard(g, x0 + (cw + gap), 112, cw, "처치한 몬스터", `${w.hero.kills}마리`);
-  statCard(g, x0 + (cw + gap) * 2, 112, cw, "도달 레벨", `Lv.${w.hero.lvl}`);
-  statCard(g, x0 + (cw + gap) * 3, 112, cw, "쓴 칼", sw.name, `rgb(${sw.rgb})`);
-  txt(g, G.newBest ? "새 기록이에요!" : G.best.time > 0 ? `최고 기록  ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치` : "", W / 2, 238, 18, G.newBest ? "#ffe27a" : "#c9c2ff", "center", 800);
+  outlined(g, "쓰러졌어요…", W / 2, 58, 56, "#ff8aa0");
+  const cw = 208, gap = 14, x0 = (W - (cw * 5 + gap * 4)) / 2;
+  statCard(g, x0, 100, cw, "도달한 층", `${w.floor}층`, "#ffe27a");
+  statCard(g, x0 + (cw + gap), 100, cw, "버틴 시간", time);
+  statCard(g, x0 + (cw + gap) * 2, 100, cw, "처치한 몬스터", `${w.hero.kills}마리`);
+  statCard(g, x0 + (cw + gap) * 3, 100, cw, "도달 레벨", `Lv.${w.hero.lvl}`);
+  statCard(g, x0 + (cw + gap) * 4, 100, cw, "쓴 칼", sw.name, `rgb(${sw.rgb})`);
+  txt(g, record, W / 2, 226, 18, G.newBest ? "#ffe27a" : "#c9c2ff", "center", 800);
+  txt(g, cashLine, W / 2, 255, 17, "#ffe27a", "center", 800);
   btn(G, g, W / 2 - 250, 640, 240, 60, "다시 하기", () => G.startRun(), true, 24);
   btn(G, g, W / 2 + 10, 640, 240, 60, "타이틀로", () => G.toTitle(), false, 22);
 }

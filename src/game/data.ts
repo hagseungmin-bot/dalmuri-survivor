@@ -1,6 +1,6 @@
 import { C } from "./util";
 
-export type EnemyType = "slime" | "bat" | "ghost" | "skull" | "mage" | "golem" | "king" | "eye";
+export type EnemyType = "slime" | "bat" | "ghost" | "skull" | "mage" | "golem" | "king" | "queen";
 
 export interface EnemyDef {
   name: string;
@@ -21,7 +21,7 @@ export const ENEMIES: Record<EnemyType, EnemyDef> = {
   mage: { name: "어둠의 마법사", hp: 30, speed: 70, dmg: 10, r: 17, xp: 4, rgb: C.violet, size: 58 },
   golem: { name: "용암 골렘", hp: 280, speed: 46, dmg: 22, r: 36, xp: 20, rgb: C.fire, size: 104 },
   king: { name: "슬라임 킹", hp: 3200, speed: 52, dmg: 26, r: 74, xp: 120, rgb: C.green, size: 190 },
-  eye: { name: "공허의 눈", hp: 5200, speed: 60, dmg: 24, r: 62, xp: 200, rgb: C.violet, size: 170 },
+  queen: { name: "슬라임 퀸", hp: 3800, speed: 58, dmg: 22, r: 66, xp: 150, rgb: C.pink, size: 184 },
 };
 
 export function spawnTable(t: number): [EnemyType, number][] {

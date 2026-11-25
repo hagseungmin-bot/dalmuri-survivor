@@ -88,7 +88,7 @@ export class Renderer {
     for (const s of w.strikes) {
       if (s.t < 0) continue;
       const p = Math.min(1, s.t / s.delay);
-      const rgb = s.kind === "meteor" ? C.fire : C.green;
+      const rgb = s.rgb || (s.kind === "meteor" ? C.fire : C.green);
       g.globalAlpha = 0.18 + 0.12 * Math.sin(t * 20);
       g.fillStyle = `rgb(${rgb})`;
       g.beginPath();
@@ -212,7 +212,7 @@ export class Renderer {
     };
     for (const e of vis) {
       while (oi < others.length && others[oi].y <= e.y + e.r * 0.6) drawOther(others[oi++]);
-      this.drawEnemy(g, e, h);
+      this.drawEnemy(g, e);
     }
     while (oi < others.length) drawOther(others[oi++]);
     this.drawPlayer(g, w, t);
@@ -325,7 +325,7 @@ export class Renderer {
     }
   }
 
-  drawEnemy(g: CanvasRenderingContext2D, e: Enemy, h: { x: number; y: number }) {
+  drawEnemy(g: CanvasRenderingContext2D, e: Enemy) {
     const d = ENEMIES[e.type];
     const spr = this.sprites[e.type];
     const fi = Math.floor(e.t * (e.type === "bat" ? 9 : 4)) % 2;
@@ -339,23 +339,6 @@ export class Renderer {
     const dy = cy - sz * 0.54 * (1 + bob);
     if (e.type === "ghost") g.globalAlpha = 0.78 + 0.15 * Math.sin(e.t * 4);
     g.drawImage(spr.frames[side][fi], dx, dy, dw, dh);
-    if (e.type === "eye") {
-      const ex = h.x - e.x, ey = h.y - e.y, dl = Math.hypot(ex, ey) || 1;
-      const px = e.x + (ex / dl) * 0.14 * sz;
-      const py = dy + dh * 0.5 + (ey / dl) * 0.09 * sz;
-      g.fillStyle = "#e0185a";
-      g.beginPath();
-      g.arc(px, py, sz * 0.105, 0, TAU);
-      g.fill();
-      g.fillStyle = "#14000a";
-      g.beginPath();
-      g.ellipse(px, py, sz * 0.04, sz * 0.095, 0, 0, TAU);
-      g.fill();
-      g.fillStyle = "#fff";
-      g.beginPath();
-      g.arc(px - sz * 0.03, py - sz * 0.04, sz * 0.02, 0, TAU);
-      g.fill();
-    }
     if (e.flash > 0) {
       g.globalAlpha = Math.min(1, e.flash / 0.07);
       g.drawImage(spr.flash[side][fi], dx, dy, dw, dh);

@@ -237,36 +237,47 @@ const ART: Record<EnemyType, Draw> = {
     g.lineTo(44, 78);
     g.fill();
   },
-  eye: (g, f) => {
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + (f ? 0.2 : 0);
-      g.strokeStyle = "#3a1470";
-      g.lineWidth = 4;
-      g.beginPath();
-      g.moveTo(50 + Math.cos(a) * 30, 50 + Math.sin(a) * 30);
-      g.quadraticCurveTo(50 + Math.cos(a + 0.4) * 42, 50 + Math.sin(a + 0.4) * 42, 50 + Math.cos(a) * 47, 50 + Math.sin(a) * 47);
-      g.stroke();
-    }
-    const gr = g.createRadialGradient(42, 40, 4, 50, 50, 36);
-    gr.addColorStop(0, "#8a52e0");
-    gr.addColorStop(1, "#1a0a38");
-    g.fillStyle = gr;
+  queen: (g, f) => {
+    slimeBody(g, f, 44, 30, ["#ffe0f2", "#ff86c8", "#b8308a", "#5e0f48"]);
+    for (let i = 0; i < 7; i++) ell(g, 34 + i * 5.3, 73 + 5 * Math.sin((i / 6) * Math.PI), 2.6, 2.6, "#fff6fb");
+    g.fillStyle = "#ffe27a";
+    g.strokeStyle = "#9a6a12";
+    g.lineWidth = 2;
     g.beginPath();
-    g.arc(50, 50, 36, 0, Math.PI * 2);
+    g.moveTo(31, 38);
+    g.lineTo(33, 22);
+    g.lineTo(41, 30);
+    g.lineTo(50, 12);
+    g.lineTo(59, 30);
+    g.lineTo(67, 22);
+    g.lineTo(69, 38);
+    g.closePath();
     g.fill();
-    g.strokeStyle = "#c9a8ff";
-    g.lineWidth = 2.5;
     g.stroke();
-    ell(g, 50, 50, 27, 20, "#f4eaff");
-    g.strokeStyle = "rgba(255,70,110,.5)";
-    g.lineWidth = 1;
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2;
-      g.beginPath();
-      g.moveTo(50 + Math.cos(a) * 26, 50 + Math.sin(a) * 19);
-      g.lineTo(50 + Math.cos(a) * 14, 50 + Math.sin(a) * 10);
-      g.stroke();
+    g.fillStyle = "#ff3f86";
+    g.beginPath();
+    g.moveTo(50, 34);
+    g.bezierCurveTo(41, 28, 45, 20, 50, 25);
+    g.bezierCurveTo(55, 20, 59, 28, 50, 34);
+    g.fill();
+    ell(g, 36, 30, 2.2, 2.2, "#7ad8ff");
+    ell(g, 64, 30, 2.2, 2.2, "#7ad8ff");
+    eyes(g, 56, 13, 8.6, 4.6);
+    g.strokeStyle = "#3a0a2c";
+    g.lineWidth = 2.6;
+    for (const s of [-1, 1]) {
+      for (const [a, b] of [[8, -2], [11, -7], [13, -12]]) {
+        g.beginPath();
+        g.moveTo(50 + s * (13 + a * 0.6), 52 + b * 0.2);
+        g.lineTo(50 + s * (13 + a + 4), 48 + b);
+        g.stroke();
+      }
+      ell(g, 50 + s * 26, 66, 6, 3.4, "rgba(255,70,130,.5)");
     }
+    g.lineWidth = 2.4;
+    g.beginPath();
+    g.arc(50, 66, 6.5, 0.2 * Math.PI, 0.8 * Math.PI);
+    g.stroke();
   },
 };
 

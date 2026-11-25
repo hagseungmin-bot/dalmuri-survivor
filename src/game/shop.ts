@@ -66,8 +66,32 @@ export interface Save {
   perks: Record<string, number>;
 }
 
-// 타이틀 상점은 지금 꺼 둬요. 켜면 영구 캐시·산 칼·패시브가 다시 쓰여요.
-export const SHOP_ENABLED = false;
+const r1 = (n: number) => String(Math.round(n * 100) / 100);
+
+// 산 레벨 전체의 효과를 한 줄로 보여 줘요.
+export const PERK_EFFECT: Record<string, (lv: number) => string> = {
+  hp: (n) => `시작 체력 +${12 * n}`,
+  speed: (n) => `이동 속도 +${3 * n}%`,
+  wisdom: (n) => `경험치 획득 +${6 * n}%`,
+  magnet: (n) => `흡수 범위 +${15 * n}%`,
+  coin: (n) => `금화 가치 +${15 * n}%`,
+  crit: (n) => `치명타 확률 +${4 * n}%`,
+  slash: (n) => `베기 간격 -${6 * n}%`,
+  dash: (n) => `대시 재사용 -${6 * n}%`,
+  parry: (n) => `패링 유지 +${r1(0.04 * n)}초`,
+  regen: (n) => `초당 체력 +${r1(0.3 * n)} 회복`,
+  revive: () => "쓰러지면 한 번 부활해요",
+};
+
+export const perkById = (id: string) => PERKS.find((p) => p.id === id);
+
+// 코드로 얻는 전부: 칼 9종, 패시브 11종 최대 레벨
+export function applyAllCode(inv: Save): boolean {
+  let changed = false;
+  for (const sw of SWORDS) if (!inv.swords.includes(sw.id)) { inv.swords.push(sw.id); changed = true; }
+  for (const p of PERKS) if ((inv.perks[p.id] || 0) < p.max) { inv.perks[p.id] = p.max; changed = true; }
+  return changed;
+}
 
 export const SWORD_TIERS: string[][] = [[], ["iron", "fire", "ice", "poison"], ["thunder", "vampire", "great"], ["moon"]];
 

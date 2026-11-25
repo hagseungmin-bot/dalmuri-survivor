@@ -54,28 +54,33 @@ export function updateEnemies(w: World, dt: number) {
         }
         break;
       }
-      case "eye": {
-        if (d > 420) { /* approach */ }
-        else if (d < 340) { vx = -nx * sp; vy = -ny * sp; }
-        else { vx = -ny * sp * 0.7; vy = nx * sp * 0.7; }
+      case "queen": {
+        if (d < 280) { vx = -nx * sp; vy = -ny * sp; }
+        else if (d < 400) { vx = -ny * sp * 0.8; vy = nx * sp * 0.8; }
         e.ai -= dt;
         if (e.ai <= 0) {
-          e.ai2 = (e.ai2 + 1) % 4;
-          e.ai = [3.2, 1.2, 2.4, 1.2][e.ai2];
+          e.ai2 = (e.ai2 + 1) % 3;
+          e.ai = [3.2, 2.7, 2.4][e.ai2];
+          e.cd = 0.15;
         }
         e.cd -= dt;
         if (e.cd <= 0) {
           if (e.ai2 === 0) {
-            e.cd = 0.09;
-            const a = e.t * 2.6;
-            w.orb(e.x, e.y, a, 200, e.dmg * 0.5, C.violet, 7);
-            w.orb(e.x, e.y, a + Math.PI, 200, e.dmg * 0.5, C.pink, 7);
-          } else if (e.ai2 === 2) {
             e.cd = 0.8;
-            const n = 22;
+            const aim = Math.atan2(dy, dx);
+            for (let i = -2; i <= 2; i++) w.orb(e.x, e.y, aim + i * 0.22, 240, e.dmg * 0.55, C.pink, 9);
+            w.fx.ring(e.x, e.y, 16, 90, 0.3, C.pink, 4);
+          } else if (e.ai2 === 1) {
+            e.cd = 0.95;
+            const n = 20;
             const off = rand(0, TAU);
-            for (let i = 0; i < n; i++) w.orb(e.x, e.y, off + (i / n) * TAU, 175, e.dmg * 0.5, C.violet, 8);
-            w.fx.ring(e.x, e.y, 20, 110, 0.4, C.violet, 5);
+            for (let i = 0; i < n; i++) w.orb(e.x, e.y, off + (i / n) * TAU, 170, e.dmg * 0.5, C.pink, 8);
+            w.fx.ring(e.x, e.y, 20, 120, 0.4, C.pink, 5);
+          } else {
+            e.cd = 1.7;
+            const lead = 0.5;
+            w.strikes.push({ x: h.x + h.vx * lead, y: h.y + 30 + h.vy * lead, t: 0, delay: 1.1, r: 118, dmg: e.dmg * 1.1, kind: "slam", hit: false, rgb: C.pink, spawn: 2 });
+            w.strikes.push({ x: h.x, y: h.y + 30, t: 0, delay: 1.35, r: 118, dmg: e.dmg * 1.1, kind: "slam", hit: false, rgb: C.pink, spawn: 2 });
           }
         }
         break;

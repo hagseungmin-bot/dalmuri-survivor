@@ -19,7 +19,7 @@ export interface Gem { x: number; y: number; v: number; rgb: string; magnet: boo
 export interface Shroom { x: number; y: number; t: number }
 export interface Arc { a: number; t: number; max: number; rgb: string; half: number; R: number }
 export interface Cine { t: number; dur: number; x: number; y: number; title: string; sub: string; slam: boolean }
-export interface Strike { x: number; y: number; t: number; delay: number; r: number; dmg: number; kind: "meteor" | "slam"; hit: boolean }
+export interface Strike { x: number; y: number; t: number; delay: number; r: number; dmg: number; kind: "meteor" | "slam"; hit: boolean; rgb?: string; spawn?: number }
 export interface Wave { x: number; y: number; r: number; max: number; speed: number; dmg: number; hits: Enemy[] }
 export interface Decal { x: number; y: number; r: number; life: number; max: number; rgb: string }
 export interface Ghost { x: number; y: number; face: number; life: number }
@@ -33,6 +33,7 @@ export interface HeroState {
 export interface RunSave {
   v: 1; at: number;
   time: number; evIdx: number; acc: number; shroomT: number; bladeAng: number;
+  floor?: number; floorCash?: number; ph?: number;
   sword: string; pending: number; swordQ: number[]; swordDue: { tier: number; t: number }[];
   hero: HeroState; enemies: Enemy[]; gems: Gem[]; shrooms: Shroom[]; shots: Shot[];
 }
@@ -45,6 +46,7 @@ const known = (r: Record<string, number>, kind: "weapon" | "passive") =>
 export function isRunSave(x: unknown): x is RunSave {
   const r = x as RunSave | null;
   if (!r || r.v !== RUN_VERSION || !num(r.time) || r.time < 0 || r.time >= WIN_TIME || !num(r.evIdx)) return false;
+  if (r.floor !== undefined && !(num(r.floor) && r.floor >= 1 && r.floor <= MAX_FLOOR)) return false;
   const h = r.hero;
   if (!h || !isPt(h) || !num(h.hp) || !num(h.maxHp) || !num(h.lvl) || !num(h.xp) || !num(h.xpNext) || !h.weapons || !h.passives || !h.cd) return false;
   return [r.enemies, r.gems, r.shrooms, r.shots, r.swordQ, r.swordDue].every(Array.isArray);
@@ -56,11 +58,15 @@ export const PARRY_CD = 1.2;
 export const SLASH_CD = 0.42;
 const BOSS_INTRO: Record<string, [string, string]> = {
   king: ["슬라임 킹", "끈적이는 왕좌의 주인이 깨어났어요"],
-  eye: ["공허의 눈", "달을 삼키는 시선이 당신을 찾고 있어요"],
+  queen: ["슬라임 퀸", "탑의 여왕이 보석 왕관을 쓰고 나타났어요"],
 };
 
 export const HEAL_CARD: Card = { id: "heal", kind: "passive", name: "회복 간식", max: 1, rgb: C.red, desc: ["체력을 40% 회복해요"] };
 export const WIN_TIME = 600;
+export const MAX_FLOOR = 10;
+export const FLOOR_INTRO = 2.8;
+export const floorHpMul = (f: number) => 1 + 0.25 * (f - 1);
+export const floorDmgMul = (f: number) => 1 + 0.15 * (f - 1);
 const xpFor = (l: number) => Math.floor(5 + l * 6 + l * l * 0.45);
 
 const EVENTS: { t: number; kind: "ring" | "boss"; type?: EnemyType; n?: number; both?: boolean }[] = [
@@ -70,7 +76,7 @@ const EVENTS: { t: number; kind: "ring" | "boss"; type?: EnemyType; n?: number; 
   { t: 180, kind: "boss", type: "king" },
   { t: 240, kind: "ring", type: "skull", n: 24 },
   { t: 300, kind: "ring", type: "ghost", n: 26 },
-  { t: 360, kind: "boss", type: "eye" },
+  { t: 360, kind: "boss", type: "queen" },
   { t: 420, kind: "ring", type: "mage", n: 14 },
   { t: 480, kind: "ring", type: "bat", n: 60 },
   { t: 540, kind: "boss", both: true },
@@ -102,7 +108,10 @@ export class World {
   rumble: (power: number, ms: number) => void = () => {};
   cam = { x: 0, y: 0 };
   time = 0;
-  state: "play" | "dead" | "won" = "play";
+  state: "play" | "dead" | "won" | "cleared" = "play";
+  floor = 1;
+  floorCash = 0;
+  floorIntro = 0;
   endT = 0;
   pending = 0;
   swordQ: number[] = [];
@@ -124,7 +133,7 @@ export class World {
     this.reset();
   }
 
-  reset(startAt = 0) {
+  reset(startAt = 0, floor = 1) {
     this.hero = {
       x: 0, y: 0, vx: 0, vy: 0, hp: 100 + 12 * (this.perks.hp || 0), maxHp: 100 + 12 * (this.perks.hp || 0), face: 1, inv: 0, dashT: 0, dashCd: 0, dashDx: 1, dashDy: 0, ghostT: 0,
       lvl: 1, xp: 0, xpNext: xpFor(1), kills: 0, anim: 0, weapons: { bolt: 1 }, passives: {}, cd: {},
@@ -137,6 +146,7 @@ export class World {
     this.decals = []; this.ghosts = []; this.blades = []; this.timers = [];
     this.time = startAt; this.state = "play"; this.endT = 0; this.pending = 0; this.choices = []; this.swordQ = []; this.swordDue = [];
     this.hitstop = 0; this.slowT = 0; this.acc = 0; this.bladeAng = 0; this.gemCombo = 0;
+    this.floor = floor; this.floorCash = 0; this.floorIntro = FLOOR_INTRO;
     this.evIdx = EVENTS.filter((e) => e.t < startAt).length;
     this.cam = { x: 0, y: 0 };
     this.banner.t = 0;
@@ -150,7 +160,11 @@ export class World {
   get xpMul() { return 1 + 0.12 * (this.hero.passives.wisdom || 0) + 0.06 * (this.perks.wisdom || 0); }
   get cashMul() { return 1 + 0.15 * (this.perks.coin || 0); }
   get critP() { return 0.1 + 0.04 * (this.perks.crit || 0); }
-  addCash(v: number) { this.hero.cash += Math.max(v, Math.round(v * this.cashMul)); }
+  addCash(v: number) {
+    const n = Math.max(v, Math.round(v * this.cashMul));
+    this.hero.cash += n;
+    this.floorCash += n;
+  }
 
   after(t: number, fn: () => void) { this.timers.push({ t, fn }); }
 
@@ -186,11 +200,12 @@ export class World {
   spawnEnemy(type: EnemyType, x: number, y: number, hpMul = 1) {
     const d = ENEMIES[type];
     const t = this.time;
-    const boss = type === "king" || type === "eye";
+    const boss = type === "king" || type === "queen";
     const scale = boss ? 1 + t / 600 : 1 + t / 130 + Math.pow(t / 330, 2) * 1.5;
+    const fh = floorHpMul(this.floor);
     const e: Enemy = {
-      type, x, y, r: d.r, hp: d.hp * scale * hpMul, maxHp: d.hp * scale * hpMul, speed: d.speed * (1 + Math.min(0.45, t / 1000)) * rand(0.93, 1.07),
-      dmg: d.dmg * (1 + t / 700), xp: d.xp, flash: 0, slow: 0, t: rand(0, 5), face: 1, cd: rand(1, 3), bladeCd: 0,
+      type, x, y, r: d.r, hp: d.hp * scale * hpMul * fh, maxHp: d.hp * scale * hpMul * fh, speed: d.speed * (1 + Math.min(0.45, t / 1000)) * rand(0.93, 1.07),
+      dmg: d.dmg * (1 + t / 700) * floorDmgMul(this.floor), xp: d.xp * fh, flash: 0, slow: 0, t: rand(0, 5), face: 1, cd: rand(1, 3), bladeCd: 0,
       boss, tier: 0, burn: 0, burnD: 0, poi: 0, poiD: 0, dotT: 0, dead: false, kx: 0, ky: 0, phase: rand(0, TAU), ai: boss ? 2 : 0, ai2: 0, big: d.r > 30,
     };
     this.enemies.push(e);
@@ -223,7 +238,7 @@ export class World {
       this.fx.flash(C.pink, 0.18);
       this.snd.play("warn");
     } else {
-      const types: EnemyType[] = ev.both ? ["king", "eye"] : [ev.type!];
+      const types: EnemyType[] = ev.both ? ["king", "queen"] : [ev.type!];
       const tier = EVENTS.slice(0, EVENTS.indexOf(ev) + 1).filter((x) => x.kind === "boss").length;
       types.forEach((t, i) => {
         const e = this.spawnEnemy(t, h.x + (i ? 260 : -260), h.y - 430, ev.both ? 0.9 : 1);
@@ -235,7 +250,7 @@ export class World {
       this.cine = {
         t: 0, dur: 3.8, slam: false,
         x: bs.reduce((a, b) => a + b.x, 0) / bs.length, y: bs.reduce((a, b) => a + b.y, 0) / bs.length,
-        title: names.map((n) => n[0]).join(" · "), sub: ev.both ? "두 재앙이 함께 나타났어요" : names[0][1],
+        title: names.map((n) => n[0]).join(" · "), sub: ev.both ? "탑의 왕과 여왕이 함께 나타났어요" : names[0][1],
       };
       this.fx.flash(C.red, 0.4);
       this.snd.play("warn");
@@ -446,6 +461,7 @@ export class World {
     return {
       v: RUN_VERSION, at: Date.now(),
       time: this.time, evIdx: this.evIdx, acc: this.acc, shroomT: this.shroomT, bladeAng: this.bladeAng,
+      floor: this.floor, floorCash: this.floorCash, ph: this.perks.hp || 0,
       sword: this.sword.id, pending: this.pending, swordQ: [...this.swordQ], swordDue: this.swordDue.map((d) => ({ ...d })),
       hero: { ...h, weapons: { ...h.weapons }, passives: { ...h.passives }, cd: { ...h.cd } },
       enemies: this.enemies.filter((e) => !e.dead).map((e) => ({ ...e })),
@@ -456,10 +472,13 @@ export class World {
   }
 
   restore(s: RunSave) {
-    this.reset(0);
+    this.reset(0, clamp(Math.round(s.floor ?? 1), 1, MAX_FLOOR));
+    this.floorCash = Math.max(0, s.floorCash ?? 0);
     const h = s.hero;
     this.hero = { ...h, weapons: known(h.weapons, "weapon"), passives: known(h.passives, "passive"), cd: { ...h.cd } };
     const me = this.hero;
+    const dh = 12 * ((this.perks.hp || 0) - (s.ph ?? 0));
+    if (dh) { me.maxHp = Math.max(20, me.maxHp + dh); if (dh > 0) me.hp += dh; }
     me.hp = clamp(me.hp, 1, me.maxHp);
     me.vx = me.vy = 0;
     me.dashT = 0;
@@ -867,12 +886,14 @@ export class World {
         else {
           const f = this.fx;
           if (Math.hypot(h.x - s.x, h.y + 30 - s.y) < s.r) this.hurtHero(s.dmg);
-          f.ring(s.x, s.y, 10, s.r * 1.3, 0.5, C.green, 9);
+          const rgb = s.rgb || C.green;
+          f.ring(s.x, s.y, 10, s.r * 1.3, 0.5, rgb, 9);
           f.ring(s.x, s.y, 10, s.r * 0.9, 0.4, C.white, 5);
-          f.burst(s.x, s.y, C.green, 40, 500, 0.7, 6);
+          f.burst(s.x, s.y, rgb, 40, 500, 0.7, 6);
           f.shake(0.6);
           this.snd.play("boom");
-          for (let k = 0; k < 4; k++) { const a = (k / 4) * TAU + rand(0, 1); this.spawnEnemy("slime", s.x + Math.cos(a) * 120, s.y + Math.sin(a) * 90); }
+          const n = s.spawn ?? 4;
+          for (let k = 0; k < n; k++) { const a = (k / n) * TAU + rand(0, 1); if (this.enemies.length < 420) this.spawnEnemy("slime", s.x + Math.cos(a) * 120, s.y + Math.sin(a) * 90); }
         }
       }
       if (s.t >= s.delay + 0.05) { this.strikes[i] = this.strikes[this.strikes.length - 1]; this.strikes.pop(); }
@@ -941,13 +962,27 @@ export class World {
         this.gems.pop();
       }
     }
+    this.levelUp();
+  }
+
+  private levelUp(fx = true) {
+    const h = this.hero;
     while (h.xp >= h.xpNext) {
       h.xp -= h.xpNext;
       h.lvl++;
       h.xpNext = xpFor(h.lvl);
       this.pending++;
-      this.levelFx();
+      if (fx) this.levelFx();
     }
+  }
+
+  syncPerks(p: Record<string, number>) {
+    const dh = 12 * ((p.hp || 0) - (this.perks.hp || 0));
+    this.perks = { ...p };
+    if (!dh) return;
+    const h = this.hero;
+    h.maxHp = Math.max(20, h.maxHp + dh);
+    h.hp = Math.min(h.maxHp, Math.max(1, h.hp + (dh > 0 ? dh : 0)));
   }
 
   private contact() {
@@ -965,6 +1000,7 @@ export class World {
   update(dt: number) {
     const f = this.fx;
     if (this.banner.t > 0) this.banner.t -= dt;
+    if (this.floorIntro > 0) this.floorIntro -= dt;
     if (this.state !== "play") {
       this.endT += dt;
       f.update(dt);
@@ -1012,14 +1048,45 @@ export class World {
     this.cam.x += (h.x + h.vx * 0.2 - this.cam.x) * Math.min(1, dt * 7);
     this.cam.y += (h.y + h.vy * 0.2 - this.cam.y) * Math.min(1, dt * 7);
     f.update(dt);
-    if (this.time >= WIN_TIME && this.state === "play") {
-      this.state = "won";
-      this.endT = 0;
-      for (const e of this.enemies) { if (!e.dead) { e.dead = true; f.burst(e.x, e.y, ENEMIES[e.type].rgb, 10, 400, 0.8, 5); } }
-      for (let i = 0; i < 6; i++) f.ring(h.x, h.y, 10, 300 + i * 200, 0.9 + i * 0.2, i % 2 ? C.white : C.gold, 8);
-      f.flash(C.white, 0.8);
-      f.shake(0.8);
-      this.snd.play("win");
+    if (this.time >= WIN_TIME && this.state === "play") this.endFloor();
+  }
+
+  private endFloor() {
+    const f = this.fx;
+    const h = this.hero;
+    this.state = this.floor >= MAX_FLOOR ? "won" : "cleared";
+    this.endT = 0;
+    for (const e of this.enemies) { if (!e.dead) { e.dead = true; f.burst(e.x, e.y, ENEMIES[e.type].rgb, 10, 400, 0.8, 5); } }
+    this.shots.length = 0;
+    this.strikes.length = 0;
+    for (const g of this.gems) {
+      if (g.coin) this.addCash(g.v);
+      else if (!g.heart) h.xp += g.v * this.xpMul;
     }
+    this.gems.length = 0;
+    this.levelUp(false);
+    for (let i = 0; i < 6; i++) f.ring(h.x, h.y, 10, 300 + i * 200, 0.9 + i * 0.2, i % 2 ? C.white : C.gold, 8);
+    f.flash(C.white, 0.8);
+    f.shake(0.8);
+    this.snd.play("win");
+  }
+
+  nextFloor() {
+    const h = this.hero;
+    this.floor = Math.min(MAX_FLOOR, this.floor + 1);
+    this.time = 0; this.evIdx = 0; this.acc = 0; this.shroomT = 12; this.bladeAng = 0;
+    this.enemies = []; this.shots = []; this.gems = []; this.strikes = []; this.waves = [];
+    this.decals = []; this.ghosts = []; this.blades = []; this.timers = [];
+    this.shrooms = []; this.arcs = []; this.cine = null; this.near = -1;
+    this.hitstop = 0; this.slowT = 0; this.gemCombo = 0; this.floorCash = 0;
+    this.input.slash = false; this.input.parry = false; this.input.gather = false;
+    h.hp = h.maxHp; h.inv = 2.5; h.vx = h.vy = 0; h.dashT = 0; h.parryT = 0; h.slashCd = 0;
+    this.state = "play";
+    this.endT = 0;
+    this.floorIntro = FLOOR_INTRO;
+    this.banner.t = 0;
+    for (const b of this.used) b.length = 0;
+    this.used.length = 0;
+    this.fx.clear();
   }
 }
