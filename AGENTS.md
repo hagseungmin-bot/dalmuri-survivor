@@ -22,5 +22,5 @@
 - 화질 낮음/보통/높음 설정이 있고, 전투 중 프레임이 계속 33fps 아래이면 한 단계 자동으로 낮춰요.
 - 점검용 주소 옵션: ?debug(콘솔 핸들 `__game`), ?autostart(오프닝 건너뜀), ?t=시작초, ?floor=층, ?w=all(마법 지급), ?god(무적), ?sword=칼id. 이 옵션을 쓴 판은 최고 기록·캐시에 반영하지 않아요.
 - 쓰러졌을 때 결과 화면에는 사용자가 준 쓰러진 모습 이미지 `src/assets/heroine_down.png`(원본 그대로)를 5픽셀 블록에서 원래 도트 크기로 되돌려 3배 정수 확대(흐림 없음)로 보여 줘요. 이긴 화면은 서 있는 모습이에요.
-- 배포: 브라우저용 내려받기 파일은 더 만들지 않아요(앱 안 '내려받기'도 뺐어요). 윈도우 exe만 `desktop/`(Electron)과 `.github/workflows/build-exe.yml`(올리면 GitHub가 게임 파일을 만들어 exe로 포장)로 만들고, 비공개 저장소 `hagseungmin-bot/dalmuri-survivor` 의 릴리스(v1.0~)에 붙여요. 코드는 브랜치(feat/desktop-exe)로 올려요. 프로젝트 크기 한도(200MB) 때문에 `.baze-files/outputs/` 에는 최신 exe 하나만 둬요(이전 버전은 릴리스에서 받아요). exe는 이 환경에서 실행해 볼 수 없어 사용자 PC 확인이 필요해요(서명 없음).
+- 배포: 브라우저용 내려받기 파일은 더 만들지 않아요(앱 안 '내려받기'도 뺐어요). 윈도우 exe만 `desktop/`(Electron)과 `.github/workflows/build-exe.yml`(올리면 GitHub가 게임 파일을 만들어 exe로 포장)로 만들고, 비공개 저장소 `hagseungmin-bot/dalmuri-survivor` 의 릴리스(v1.0~v5.0, 최신 v5.0)에 `DalmuriSurvivor.exe` 라는 이름으로 붙여요(올릴 파일 이름 그대로 올라가요). 새 버전은 브랜치에 올려 CI 가 끝나면 `gh run download` 로 exe 를 받아 새 릴리스에 붙여요. 코드는 브랜치(feat/desktop-exe)로 올려요. 프로젝트 크기 한도(200MB) 때문에 `.baze-files/outputs/` 에는 최신 exe 하나만 둬요(이전 버전은 릴리스에서 받아요). exe는 이 환경에서 실행해 볼 수 없어 사용자 PC 확인이 필요해요(서명 없음).
 - 정한 것: Unity 대신 브라우저 방식. 마을 화면은 없애고 상인이 전투 중에 찾아오는 방식. 랭킹·온라인·저장 칸 여러 개·기기 간 저장 공유·되팔기·칼 내구도·터치 조작은 없음. 층 수(10)와 층당 체력 +25%, 재료·제작 수치, 상인 방문 빈도는 말하면 바꿔요.
