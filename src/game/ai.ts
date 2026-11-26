@@ -20,6 +20,15 @@ export function updateEnemies(w: World, dt: number) {
     e.flash -= dt;
     e.slow -= dt;
     e.bladeCd -= dt;
+    if (e.frozen > 0) {
+      e.frozen -= dt;
+      e.x += e.kx * dt;
+      e.y += e.ky * dt;
+      const kf = Math.min(1, dt * 5);
+      e.kx -= e.kx * kf;
+      e.ky -= e.ky * kf;
+      continue;
+    }
     const dx = h.x - e.x;
     const dy = h.y - e.y;
     const d = Math.hypot(dx, dy) || 1;

@@ -111,6 +111,9 @@ export class Sound {
       case "win": [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.4, "triangle", 0.18, 0, i * 0.12)); break;
       case "click": this.tone(700, 0.05, "square", 0.06); break;
       case "card": this.tone(600, 0.1, "triangle", 0.1, 1200); break;
+      case "break": this.noise(0.38, 0.32, 3600, 300, "bandpass"); this.tone(240, 0.32, "sawtooth", 0.16, 60); this.tone(1700, 0.1, "square", 0.05, 420, 0.02); break;
+      case "bell": this.tone(1318, 0.9, "sine", 0.12); this.tone(1976, 0.9, "sine", 0.06); this.tone(1568, 1, "sine", 0.08, 0, 0.18); break;
+      case "craft": this.tone(520, 0.08, "square", 0.06, 0, 0); this.tone(780, 0.1, "triangle", 0.1, 1040, 0.07); this.noise(0.08, 0.12, 4000, 1500, "bandpass", 0.02); break;
     }
   }
 

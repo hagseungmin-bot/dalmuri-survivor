@@ -6,7 +6,7 @@ export default function Home() {
   const [touchOnly] = useState(() => matchMedia("(hover: none) and (pointer: coarse)").matches);
 
   useEffect(() => {
-    const game = new Game(ref.current!, { downloadUrl: "/dalmuri-survivor.html" });
+    const game = new Game(ref.current!);
     return () => game.dispose();
   }, []);
 

@@ -1,6 +1,6 @@
 import type { Game } from "./index";
 import { swordById } from "./shop";
-import { bankChip } from "./town";
+import { bankChip } from "./market";
 import { TP, btn, drawHeroPortrait, outlined, panel, titleArt, txt } from "./ui";
 import { C, H, W, drawGlow, fmtTime } from "./util";
 
@@ -37,11 +37,11 @@ export function drawTitle(G: Game, g: G, t: number) {
   bankChip(g, W - 40, 56, G.inv.bank);
 
   if (G.menu === "main") {
-    btn(G, g, x, 424, 420, 68, "게임 시작", () => G.openStart(), true, 30);
-    btn(G, g, x, 504, 420, 60, "마을", () => G.openTown(), false, 22, { sub: "상인에게 칼과 패시브를 사요" });
-    btn(G, g, x, 576, 420, 54, "설정", () => G.openSettings("title"), false, 22);
-    if (G.best.floor > 0) txt(g, `최고 기록  ${G.best.floor}층 · ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치`, x, 660, 17, "#ffe27a", "left", 700);
-    txt(g, "Enter 또는 Space 로도 시작해요", x, 692, 15, "#9a92d8", "left", 600);
+    btn(G, g, x, 428, 420, 74, "게임 시작", () => G.openStart(), true, 30);
+    btn(G, g, x, 518, 420, 58, "설정", () => G.openSettings("title"), false, 22);
+    if (G.best.floor > 0) txt(g, `최고 기록  ${G.best.floor}층 · ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치`, x, 622, 17, "#ffe27a", "left", 700);
+    txt(g, "재료를 모아 방패를 만들고, 찾아오는 상인에게 캐시로 사요", x, 654, 15, "#c9c2ff", "left", 600);
+    txt(g, "Enter 또는 Space 로도 시작해요", x, 686, 15, "#9a92d8", "left", 600);
   } else {
     const run = G.run;
     const info = run ? `${run.floor}층 · ${fmtTime(run.time)} 지점 · Lv.${run.lvl} · ${swordById(run.sword).name}` : "저장된 판이 없어요";
@@ -75,10 +75,10 @@ function stepper(G: Game, g: G, x: number, y: number, label: string, frac: numbe
   txt(g, text, x + 440, y + 1, 18, "#fff", "left", 800);
 }
 
-function toggle(G: Game, g: G, x: number, y: number, label: string, on: boolean, text: string, hint: string, click: () => void) {
+function toggle(G: Game, g: G, x: number, y: number, label: string, on: boolean, text: string, hint: string, click: () => void, warn = false) {
   txt(g, label, x, y, 20, "#e8e2ff", "left", 800);
   btn(G, g, x + 130, y - 20, 130, 40, text, click, on, 18);
-  txt(g, hint, x + 280, y + 1, 15, "#9a92d8", "left", 600);
+  txt(g, hint, x + 280, y + 1, 15, warn ? "#ffb0b8" : "#9a92d8", "left", 600);
 }
 
 function codeModal(G: Game, g: G) {
@@ -114,7 +114,7 @@ export function drawSettings(G: Game, g: G, t: number) {
   btn(G, g, W - 220, 36, 160, 52, "닫기 (Esc)", () => G.closeSettings(), false, 20);
   const s = G.settings;
   const step = 48;
-  const rows = 7 + (fromTitle ? 1 : 0) + (G.downloadUrl ? 1 : 0);
+  const rows = 7 + (fromTitle ? 1 : 0);
   const hintY = 206 + (rows - 1) * step + 46;
   const ph = Math.max(hintY + 26 - 112, 500);
   panel(g, 60, 112, 640, ph, C.violet, 0.8);
@@ -127,7 +127,8 @@ export function drawSettings(G: Game, g: G, t: number) {
   stepper(G, g, 90, next(), "화질", (s.quality + 1) / 3, ["낮음", "보통", "높음"][s.quality], () => G.setQuality(-1), () => G.setQuality(1));
   toggle(G, g, 90, next(), "패드 진동", s.rumble, s.rumble ? "켜짐" : "꺼짐", "V 로도 바꿔요", () => G.toggleRumble());
   const full = !!document.fullscreenElement;
-  toggle(G, g, 90, next(), "전체화면", full, full ? "켜짐" : "꺼짐", "F 로도 바꿔요", () => G.toggleFull());
+  const noFull = G.fullMsg.t > 0;
+  toggle(G, g, 90, next(), "전체화면", full, full ? "켜짐" : "꺼짐", noFull ? G.fullMsg.text : "F 로도 바꿔요", () => G.toggleFull(), noFull);
   const cy = next();
   txt(g, "코드 입력", 90, cy, 20, "#e8e2ff", "left", 800);
   btn(G, g, 220, cy - 20, 130, 40, "입력하기", () => G.openCode(), false, 18);
@@ -137,12 +138,6 @@ export function drawSettings(G: Game, g: G, t: number) {
     txt(g, "이야기", 90, sy, 20, "#e8e2ff", "left", 800);
     btn(G, g, 220, sy - 20, 130, 40, "다시 보기", () => G.replayStory(), false, 18);
     txt(g, "처음에 나온 오프닝을 다시 봐요", 370, sy + 1, 15, "#9a92d8", "left", 600);
-  }
-  if (G.downloadUrl) {
-    const dy = next();
-    txt(g, "내 PC에 저장", 90, dy, 20, "#e8e2ff", "left", 800);
-    btn(G, g, 236, dy - 20, 160, 40, "내려받기", () => G.download(), false, 18);
-    txt(g, "인터넷 없이도 하는 실행 파일이에요", 416, dy + 1, 15, "#9a92d8", "left", 600);
   }
   if (G.codeMsg.t > 0 && G.codeMsg.ok) txt(g, G.codeMsg.text, 90, hintY, 16, "#9fffc4", "left", 800);
   else txt(g, "화면이 버벅이면 화질을 낮춰 보세요", 90, hintY, 15, "#9a92d8", "left", 600);
@@ -154,20 +149,21 @@ export function drawSettings(G: Game, g: G, t: number) {
     ["대시", "Space · Shift"],
     ["베기", "마우스 왼쪽 · J"],
     ["패링", "마우스 오른쪽 · Q"],
-    ["버섯 채집", "E"],
-    ["인벤토리", "I"],
+    ["채집 · 상인", "E (재료는 꾹 누르기)"],
+    ["회복약 · 달빛 폭탄", "1 · 2"],
+    ["가방 · 제작", "I"],
     ["일시정지", "Esc"],
     ["전체화면 · 소리 · 진동", "F · M · V"],
     ["패드", "X 베기 · B 패링 · Y 채집"],
   ];
   keys.forEach(([a, b], i) => {
-    txt(g, a, 760, 190 + i * 36, 17, "#b9b0ff", "left", 700);
-    txt(g, b, 1190, 190 + i * 36, 17, "#fff", "right", 800);
+    txt(g, a, 760, 188 + i * 32, 17, "#b9b0ff", "left", 700);
+    txt(g, b, 1190, 188 + i * 32, 17, "#fff", "right", 800);
   });
   g.fillStyle = "rgba(255,255,255,.12)";
-  g.fillRect(760, 524, 430, 1);
-  txt(g, "칼은 보스를 쓰러뜨리면 새로 골라요", 760, 552, 16, "#ffe27a", "left", 700);
-  txt(g, "버섯에서도 아주 가끔 나와요", 760, 580, 16, "#d8d2ff", "left", 600);
+  g.fillRect(760, 540, 430, 1);
+  txt(g, "패링에 성공할 때마다 방패가 닳아요", 760, 568, 16, "#ffe27a", "left", 700);
+  txt(g, "부서지면 재료로 새로 만들어요", 760, 596, 16, "#d8d2ff", "left", 600);
   txt(g, G.settingsFrom === "pause" ? "닫으면 일시정지 화면으로 돌아가요" : "닫으면 타이틀로 돌아가요", 1220, 690, 15, "#9a92d8", "right", 600);
   G.mx = mx;
   G.my = my;

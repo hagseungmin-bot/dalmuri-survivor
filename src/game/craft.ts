@@ -1,0 +1,359 @@
+import { PERKS, SWORDS, perkCost } from "./shop";
+import { C, TAU } from "./util";
+
+type G = CanvasRenderingContext2D;
+
+export type MatId = "herb" | "scrap" | "cloth" | "dust";
+export type Mats = Record<MatId, number>;
+export const MAT_IDS: MatId[] = ["herb", "scrap", "cloth", "dust"];
+export const MAT_MAX = 99;
+export const ITEM_MAX = 5;
+export const REPAIR_AMOUNT = 4;
+export const POTION_HEAL = 0.35;
+
+export interface MatDef { id: MatId; name: string; rgb: string; desc: string; hold: number }
+export const MATS: Record<MatId, MatDef> = {
+  herb: { id: "herb", name: "약초", rgb: C.green, desc: "회복약을 만들어요", hold: 0.6 },
+  scrap: { id: "scrap", name: "쇠조각", rgb: "190,205,225", desc: "방패와 폭탄의 뼈대예요", hold: 0.8 },
+  cloth: { id: "cloth", name: "천 조각", rgb: "255,170,215", desc: "방패를 덧대는 데 써요", hold: 0.6 },
+  dust: { id: "dust", name: "달빛 가루", rgb: C.violet, desc: "달빛 방패와 폭탄에 써요", hold: 1 },
+};
+
+export const emptyMats = (): Mats => ({ herb: 0, scrap: 0, cloth: 0, dust: 0 });
+export const cleanMats = (m: Partial<Mats> | undefined): Mats => {
+  const out = emptyMats();
+  for (const id of MAT_IDS) {
+    const v = Number(m?.[id]);
+    out[id] = Number.isFinite(v) ? Math.max(0, Math.min(MAT_MAX, Math.floor(v))) : 0;
+  }
+  return out;
+};
+
+export interface ShieldDef { id: string; name: string; max: number; rgb: string; desc: string }
+export const SHIELDS: ShieldDef[] = [
+  { id: "wood", name: "나무 방패", max: 6, rgb: "214,166,102", desc: "기본 방패예요" },
+  { id: "iron", name: "철 방패", max: 10, rgb: "190,215,238", desc: "단단해서 오래 버텨요" },
+  { id: "moon", name: "달빛 방패", max: 14, rgb: C.violet, desc: "달빛이 스민 가장 튼튼한 방패예요" },
+];
+export const shieldById = (id: string) => SHIELDS.find((s) => s.id === id) || SHIELDS[0];
+
+export type RecipeKind = "shield" | "repair" | "potion" | "bomb";
+export interface Recipe {
+  id: string;
+  kind: RecipeKind;
+  name: string;
+  desc: string;
+  rgb: string;
+  cost: Partial<Mats>;
+  shield?: string;
+}
+export const RECIPES: Recipe[] = [
+  { id: "wood", kind: "shield", shield: "wood", name: "나무 방패", desc: "내구도 6 · 기본 방패", rgb: SHIELDS[0].rgb, cost: { scrap: 2, cloth: 1 } },
+  { id: "iron", kind: "shield", shield: "iron", name: "철 방패", desc: "내구도 10 · 훨씬 오래 버텨요", rgb: SHIELDS[1].rgb, cost: { scrap: 5, cloth: 2 } },
+  { id: "moon", kind: "shield", shield: "moon", name: "달빛 방패", desc: "내구도 14 · 가장 튼튼해요", rgb: SHIELDS[2].rgb, cost: { scrap: 6, cloth: 2, dust: 3 } },
+  { id: "repair", kind: "repair", name: "방패 수리", desc: `내구도 +${REPAIR_AMOUNT} · 지금 든 방패를 고쳐요`, rgb: C.gold, cost: { scrap: 2 } },
+  { id: "potion", kind: "potion", name: "회복약", desc: "체력 35% 회복 · 1번 키로 마셔요", rgb: C.red, cost: { herb: 2 } },
+  { id: "bomb", kind: "bomb", name: "달빛 폭탄", desc: "넓게 터지고 적이 느려져요 · 2번 키", rgb: C.violet, cost: { scrap: 2, dust: 1 } },
+];
+
+export interface Bag { mats: Mats; shield: string; dur: number; potion: number; bomb: number }
+export const newBag = (): Bag => ({ mats: emptyMats(), shield: SHIELDS[0].id, dur: SHIELDS[0].max, potion: 0, bomb: 0 });
+export function cleanBag(b: Partial<Bag> | undefined): Bag {
+  const out = newBag();
+  if (!b) return out;
+  out.mats = cleanMats(b.mats);
+  out.shield = shieldById(String(b.shield)).id;
+  const max = shieldById(out.shield).max;
+  const d = Number(b.dur);
+  out.dur = Number.isFinite(d) ? Math.max(0, Math.min(max, Math.floor(d))) : max;
+  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(ITEM_MAX, Math.floor(Number(v)))) : 0);
+  out.potion = n(b.potion);
+  out.bomb = n(b.bomb);
+  return out;
+}
+
+export function costText(cost: Partial<Mats>) {
+  return MAT_IDS.filter((m) => cost[m]).map((m) => `${MATS[m].name} ${cost[m]}`).join(" · ");
+}
+
+const need = (r: Recipe, m: MatId) => r.cost[m] || 0;
+
+export function craftCheck(b: Bag, r: Recipe): string {
+  for (const m of MAT_IDS) if (need(r, m) > b.mats[m]) return "재료가 모자라요";
+  const cur = shieldById(b.shield);
+  if (r.kind === "shield") {
+    const nx = shieldById(r.shield!);
+    if (cur.id === nx.id && b.dur >= cur.max) return "이미 새 방패예요";
+    if (cur.max > nx.max && b.dur > 0) return "더 좋은 방패를 쓰고 있어요";
+  } else if (r.kind === "repair") {
+    if (b.dur >= cur.max) return "방패가 멀쩡해요";
+  } else if (r.kind === "potion") {
+    if (b.potion >= ITEM_MAX) return `회복약은 ${ITEM_MAX}개까지 들 수 있어요`;
+  } else if (b.bomb >= ITEM_MAX) return `폭탄은 ${ITEM_MAX}개까지 들 수 있어요`;
+  return "";
+}
+
+export function applyCraft(b: Bag, r: Recipe): string {
+  for (const m of MAT_IDS) b.mats[m] -= need(r, m);
+  if (r.kind === "shield") {
+    const nx = shieldById(r.shield!);
+    b.shield = nx.id;
+    b.dur = nx.max;
+    return `${nx.name}를 만들어 들었어요`;
+  }
+  if (r.kind === "repair") {
+    const cur = shieldById(b.shield);
+    b.dur = Math.min(cur.max, b.dur + REPAIR_AMOUNT);
+    return `방패를 고쳤어요 (${b.dur}/${cur.max})`;
+  }
+  if (r.kind === "potion") {
+    b.potion++;
+    return "회복약을 만들었어요";
+  }
+  b.bomb++;
+  return "달빛 폭탄을 만들었어요";
+}
+
+export type VendorKind = "witch" | "smith";
+export const VENDOR_NAME: Record<VendorKind, string> = { witch: "마녀", smith: "대장장이" };
+export interface Offer { kind: "sword" | "perk"; id: string; disc: number; base: number; price: number; bought: boolean; lv?: number }
+
+const shuffle = <T,>(a: T[]) => {
+  const b = [...a];
+  for (let i = b.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [b[i], b[j]] = [b[j], b[i]];
+  }
+  return b;
+};
+
+const pickDisc = () => {
+  const r = Math.random();
+  return r < 0.3 ? 0.1 : r < 0.6 ? 0.2 : r < 0.8 ? 0.3 : r < 0.92 ? 0.4 : 0.5;
+};
+
+export function makeOffers(kind: VendorKind, owned: string[], perks: Record<string, number>): Offer[] {
+  const out: Offer[] = [];
+  const add = (k: Offer["kind"], id: string, base: number, lv?: number) => {
+    const disc = pickDisc();
+    out.push({ kind: k, id, disc, base, price: Math.max(1, Math.round(base * (1 - disc))), bought: false, lv });
+  };
+  if (kind === "smith") for (const s of shuffle(SWORDS.filter((x) => x.price > 0 && !owned.includes(x.id))).slice(0, 6)) add("sword", s.id, s.price);
+  else for (const p of shuffle(PERKS.filter((x) => (perks[x.id] || 0) < x.max)).slice(0, 6)) add("perk", p.id, perkCost(p, perks[p.id] || 0), perks[p.id] || 0);
+  return out;
+}
+
+export function matIcon(g: G, id: MatId, cx: number, cy: number, s: number, bob = 0) {
+  g.save();
+  g.translate(cx, cy + bob);
+  g.scale(s / 40, s / 40);
+  g.lineJoin = "round";
+  g.lineCap = "round";
+  if (id === "herb") {
+    g.strokeStyle = "#2c7d3e";
+    g.lineWidth = 2.6;
+    g.beginPath();
+    g.moveTo(0, 17);
+    g.lineTo(0, 2);
+    g.stroke();
+    for (const [a, len] of [[-0.95, 17], [0.95, 17], [0, 21]] as const) {
+      g.save();
+      g.translate(0, 9);
+      g.rotate(a);
+      g.fillStyle = a === 0 ? "#8dffa8" : "#58e481";
+      g.beginPath();
+      g.ellipse(0, -len / 2, 6.6, len / 2, 0, 0, TAU);
+      g.fill();
+      g.strokeStyle = "rgba(18,88,40,.75)";
+      g.lineWidth = 1.3;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(0, -len + 2);
+      g.stroke();
+      g.restore();
+    }
+  } else if (id === "scrap") {
+    const shard = (pts: number[], fill: string) => {
+      g.beginPath();
+      for (let i = 0; i < pts.length; i += 2) (i ? g.lineTo : g.moveTo).call(g, pts[i], pts[i + 1]);
+      g.closePath();
+      g.fillStyle = fill;
+      g.fill();
+      g.strokeStyle = "rgba(255,255,255,.55)";
+      g.lineWidth = 1.4;
+      g.stroke();
+    };
+    shard([-17, 8, -9, -9, 2, -3, -1, 12], "#8fa0b8");
+    shard([-2, 12, 3, -14, 15, -6, 13, 11], "#c3d0e4");
+    shard([-9, 14, -4, 6, 6, 8, 5, 16], "#6b7a92");
+  } else if (id === "cloth") {
+    g.fillStyle = "#ffb2dc";
+    g.strokeStyle = "#ff7cc0";
+    g.lineWidth = 2;
+    g.beginPath();
+    g.roundRect(-16, -12, 32, 26, 6);
+    g.fill();
+    g.stroke();
+    g.strokeStyle = "rgba(255,255,255,.7)";
+    g.setLineDash([3, 3]);
+    g.beginPath();
+    g.roundRect(-12, -8, 24, 18, 4);
+    g.stroke();
+    g.setLineDash([]);
+    g.strokeStyle = "rgba(190,60,140,.55)";
+    g.beginPath();
+    g.moveTo(-16, 2);
+    g.quadraticCurveTo(0, 8, 16, 0);
+    g.stroke();
+  } else {
+    g.fillStyle = "#6a4ad0";
+    g.beginPath();
+    g.moveTo(-15, 15);
+    g.quadraticCurveTo(-13, 0, 0, -2);
+    g.quadraticCurveTo(13, 0, 15, 15);
+    g.closePath();
+    g.fill();
+    g.fillStyle = "#b99bff";
+    for (const [x, y, r] of [[-5, 8, 2.4], [4, 5, 3], [8, 11, 2], [-9, 12, 1.8], [0, 12, 2.2]] as const) {
+      g.beginPath();
+      g.arc(x, y, r, 0, TAU);
+      g.fill();
+    }
+    g.fillStyle = "#fff";
+    g.beginPath();
+    g.moveTo(0, -17);
+    g.lineTo(3, -8);
+    g.lineTo(12, -5);
+    g.lineTo(3, -2);
+    g.lineTo(0, 6);
+    g.lineTo(-3, -2);
+    g.lineTo(-12, -5);
+    g.lineTo(-3, -8);
+    g.closePath();
+    g.fill();
+  }
+  g.restore();
+}
+
+export function shieldIcon(g: G, id: string, cx: number, cy: number, s: number, broken = false) {
+  const d = shieldById(id);
+  g.save();
+  g.translate(cx, cy);
+  g.scale(s / 40, s / 40);
+  g.lineJoin = "round";
+  const body = () => {
+    g.beginPath();
+    g.moveTo(-15, -17);
+    g.lineTo(15, -17);
+    g.lineTo(15, 0);
+    g.quadraticCurveTo(15, 12, 0, 19);
+    g.quadraticCurveTo(-15, 12, -15, 0);
+    g.closePath();
+  };
+  body();
+  const gr = g.createLinearGradient(0, -17, 0, 19);
+  if (id === "wood") { gr.addColorStop(0, "#c4915a"); gr.addColorStop(1, "#7a4c2a"); }
+  else if (id === "iron") { gr.addColorStop(0, "#dbe8f5"); gr.addColorStop(1, "#7d93ad"); }
+  else { gr.addColorStop(0, "#c8b0ff"); gr.addColorStop(1, "#5a3fb8"); }
+  g.fillStyle = gr;
+  g.fill();
+  g.strokeStyle = `rgb(${d.rgb})`;
+  g.lineWidth = 3;
+  g.stroke();
+  g.save();
+  body();
+  g.clip();
+  g.strokeStyle = "rgba(255,255,255,.4)";
+  g.lineWidth = 1.6;
+  if (id === "wood") for (const x of [-5, 5]) { g.beginPath(); g.moveTo(x, -17); g.lineTo(x, 19); g.stroke(); }
+  else if (id === "iron") for (const [x, y] of [[-10, -11], [10, -11], [-10, 2], [10, 2], [0, 12]] as const) { g.fillStyle = "rgba(255,255,255,.85)"; g.beginPath(); g.arc(x, y, 1.9, 0, TAU); g.fill(); }
+  else {
+    g.fillStyle = "rgba(255,255,255,.92)";
+    g.beginPath();
+    g.arc(0, -1, 8, 0, TAU);
+    g.fill();
+    g.fillStyle = "#5a3fb8";
+    g.beginPath();
+    g.arc(3.5, -3, 7, 0, TAU);
+    g.fill();
+  }
+  g.restore();
+  if (broken) {
+    g.strokeStyle = "rgba(10,4,24,.95)";
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(-3, -17);
+    g.lineTo(2, -6);
+    g.lineTo(-4, 2);
+    g.lineTo(3, 12);
+    g.lineTo(0, 19);
+    g.stroke();
+  }
+  g.restore();
+}
+
+export function itemIcon(g: G, kind: "potion" | "bomb" | "repair", cx: number, cy: number, s: number) {
+  g.save();
+  g.translate(cx, cy);
+  g.scale(s / 40, s / 40);
+  g.lineJoin = "round";
+  g.lineCap = "round";
+  if (kind === "potion") {
+    g.fillStyle = "#ff5a82";
+    g.strokeStyle = "rgba(255,230,240,.9)";
+    g.lineWidth = 2.2;
+    g.beginPath();
+    g.moveTo(-5, -16);
+    g.lineTo(5, -16);
+    g.lineTo(5, -7);
+    g.quadraticCurveTo(16, -2, 14, 10);
+    g.quadraticCurveTo(12, 18, 0, 18);
+    g.quadraticCurveTo(-12, 18, -14, 10);
+    g.quadraticCurveTo(-16, -2, -5, -7);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.fillStyle = "#c9a26a";
+    g.fillRect(-6, -21, 12, 6);
+    g.fillStyle = "rgba(255,255,255,.55)";
+    g.beginPath();
+    g.ellipse(-6, 6, 2.6, 6, 0.3, 0, TAU);
+    g.fill();
+  } else if (kind === "bomb") {
+    const gr = g.createRadialGradient(-4, 0, 2, 0, 3, 16);
+    gr.addColorStop(0, "#d9c6ff");
+    gr.addColorStop(1, "#5a3fb8");
+    g.fillStyle = gr;
+    g.beginPath();
+    g.arc(0, 4, 14, 0, TAU);
+    g.fill();
+    g.strokeStyle = "#e8dcff";
+    g.lineWidth = 2;
+    g.stroke();
+    g.strokeStyle = "#c9a26a";
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(4, -9);
+    g.quadraticCurveTo(10, -16, 14, -14);
+    g.stroke();
+    g.fillStyle = "#ffe27a";
+    g.beginPath();
+    g.arc(15, -15, 3.4, 0, TAU);
+    g.fill();
+  } else {
+    g.strokeStyle = `rgb(${C.gold})`;
+    g.lineWidth = 4;
+    g.beginPath();
+    g.moveTo(-14, 14);
+    g.lineTo(8, -8);
+    g.stroke();
+    g.fillStyle = "#d9e2f0";
+    g.beginPath();
+    g.roundRect(4, -18, 14, 12, 3);
+    g.fill();
+    g.strokeStyle = "#7d93ad";
+    g.lineWidth = 2;
+    g.stroke();
+  }
+  g.restore();
+}

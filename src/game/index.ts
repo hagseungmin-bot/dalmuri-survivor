@@ -1,21 +1,21 @@
 import { loadHero } from "./art";
 import { Sound } from "./audio";
+import { RECIPES, applyCraft, craftCheck, makeOffers } from "./craft";
 import { Fx } from "./fx";
 import { Renderer } from "./render";
 import { drawSettings, drawTitle } from "./menu";
-import { PERKS, PERK_EFFECT, SWORDS, applyAllCode, perkById, perkCost, swordById, type Save } from "./shop";
+import { PERKS, PERK_EFFECT, SWORDS, applyAllCode, perkById, swordById, type Save } from "./shop";
 import { BLESS_TIME, STORY, drawBless, drawClear, drawFloorIntro, drawStory, slideReveal, type ClearInfo, type StoryKind, type StoryState } from "./story";
-import { drawInventory, drawShop, drawTown, type Merchant } from "./town";
+import { drawInventory, drawMarket } from "./market";
 import { drawCine, drawEnd, drawHud, drawLevelUp, drawPause } from "./ui";
 import { C, H, W, clamp } from "./util";
 import { FLOOR_INTRO, MAX_FLOOR, WIN_TIME, World, floorHpMul, isRunSave, type RunSave } from "./world";
 
-type Scene = "title" | "settings" | "town" | "shop" | "inv" | "story" | "play" | "bless" | "levelup" | "pause" | "clear" | "over" | "win";
+type Scene = "title" | "settings" | "market" | "inv" | "story" | "play" | "bless" | "levelup" | "pause" | "clear" | "over" | "win";
 const SAVE = "dalmuri-save-v1";
 const RUN = "dalmuri-run-v1";
 
 export interface RunInfo { time: number; lvl: number; sword: string; floor: number }
-export interface GameOptions { downloadUrl?: string }
 
 export class Game {
   canvas: HTMLCanvasElement;
@@ -47,8 +47,10 @@ export class Game {
   runActive = false;
   pauseSaved = false;
   notice = { text: "", t: 0 };
-  town: Merchant = "witch";
-  invFrom: "town" | "play" | "pause" = "town";
+  fullMsg = { text: "", t: 0 };
+  invFrom: "play" | "pause" = "play";
+  invTab = 0;
+  marketT = 0;
   shopMsg = { text: "", t: 0, ok: true };
   codeOpen = false;
   codeText = "";
@@ -60,7 +62,6 @@ export class Game {
   clear: ClearInfo | null = null;
   gain = { cash: 0, time: 0, bonus: 0, total: 0 };
   armed = "";
-  downloadUrl?: string;
   S = 1;
   t = 0;
   private last = 0;
@@ -74,9 +75,8 @@ export class Game {
   private off: (() => void)[] = [];
   private q = new URLSearchParams(location.search);
 
-  constructor(canvas: HTMLCanvasElement, opts: GameOptions = {}) {
+  constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.downloadUrl = opts.downloadUrl;
     this.g = canvas.getContext("2d", { alpha: false })!;
     try {
       const s = JSON.parse(localStorage.getItem(SAVE) || "{}");
@@ -287,6 +287,7 @@ export class Game {
     w.sword = swordById(this.q.get("sword") || this.inv.sword);
     w.perks = { ...this.inv.perks };
     w.reset(Number(this.q.get("t") || 0), floor);
+    this.syncVendors();
     if (this.q.get("w") === "all") w.hero.weapons = { bolt: 3, blades: 3, lightning: 3, meteor: 3, nova: 3 };
     if (this.q.has("god")) { w.hero.maxHp = w.hero.hp = 99999; }
     this.dropRun();
@@ -312,6 +313,7 @@ export class Game {
       this.say("저장된 판을 불러오지 못했어요");
       return;
     }
+    this.syncVendors();
     this.begin();
   }
 
@@ -365,9 +367,10 @@ export class Game {
     if (c === "7325") {
       const changed = applyAllCode(this.inv);
       this.save();
+      this.syncVendors();
       this.snd.play("level");
       this.codeOpen = false;
-      this.codeMsg = { text: changed ? `칼 ${SWORDS.length}종과 패시브 ${PERKS.length}종(최대 레벨)이 인벤토리에 들어왔어요!` : "이미 모두 가지고 있어요", t: 5, ok: true };
+      this.codeMsg = { text: changed ? `칼 ${SWORDS.length}종과 패시브 ${PERKS.length}종(최대 레벨)이 가방에 들어왔어요!` : "이미 모두 가지고 있어요", t: 5, ok: true };
     } else {
       this.snd.play("click");
       this.codeMsg = { text: "알 수 없는 코드예요. 다시 확인해 주세요", t: 3, ok: false };
@@ -382,69 +385,98 @@ export class Game {
     else if (!e.repeat && !e.ctrlKey && !e.metaKey && /^[0-9A-Za-z]$/.test(e.key) && this.codeText.length < 12) { this.codeText += e.key.toUpperCase(); this.codeMsg.t = 0; }
   }
 
-  openTown() {
-    this.scene = "town";
-    this.menu = "main";
-    this.armed = "";
+  private syncVendors() {
+    const w = this.world;
+    w.canWitch = PERKS.some((p) => (this.inv.perks[p.id] || 0) < p.max);
+    w.canSmith = SWORDS.some((x) => x.price > 0 && !this.inv.swords.includes(x.id));
+  }
+
+  openMarket() {
+    const v = this.world.vendor;
+    if (!v) return;
+    if (!v.offers.length) v.offers = makeOffers(v.kind, this.inv.swords, this.inv.perks);
+    this.scene = "market";
+    this.marketT = 0;
+    this.sel = 0;
+    this.lockT = 0.35;
     this.shopMsg.t = 0;
     this.ufx.clear();
+    this.snd.play("bell");
   }
 
-  closeTown() {
-    this.scene = "title";
-    this.armed = "";
+  closeMarket() {
+    const v = this.world.vendor;
+    if (v && (!v.offers.length || v.offers.every((o) => o.bought))) v.t = Math.min(v.t, 2.5);
+    this.scene = "play";
   }
 
-  openShop(k: Merchant) {
-    this.town = k;
-    this.scene = "shop";
-    this.shopMsg = { text: "", t: 0, ok: true };
-  }
-
-  leaveShop() { this.scene = "town"; }
-
-  openInv(from: "town" | "play" | "pause") {
+  openInv(from: "play" | "pause") {
     if (from === "play" && (this.world.state !== "play" || this.world.cine)) return;
     this.invFrom = from;
     this.scene = "inv";
     this.shopMsg.t = 0;
   }
 
-  closeInv() { this.scene = this.invFrom === "town" ? "town" : this.invFrom === "pause" ? "pause" : "play"; }
+  closeInv() { this.scene = this.invFrom === "pause" ? "pause" : "play"; }
+
+  setInvTab(d: number) {
+    this.invTab = (this.invTab + d + 3) % 3;
+    this.snd.play("click");
+  }
 
   private shopSay(text: string, ok = true) { this.shopMsg = { text, t: 2.8, ok }; }
 
-  buySword(id: string) {
-    const sw = swordById(id);
-    if (this.inv.swords.includes(sw.id)) return;
-    if (this.inv.bank < sw.price) { this.shopSay("캐시가 모자라요. 탑에서 금화를 더 모아 오세요", false); return; }
-    this.inv.bank -= sw.price;
-    this.inv.swords.push(sw.id);
+  buyOffer(i: number) {
+    if (this.lockT > 0) return;
+    const w = this.world;
+    const o = w.vendor?.offers[i];
+    if (!o || o.bought) return;
+    if (this.inv.bank < o.price) {
+      this.snd.play("click");
+      this.shopSay("캐시가 모자라요. 층을 클리어하거나 쓰러지면 캐시가 쌓여요", false);
+      return;
+    }
+    let msg: string;
+    if (o.kind === "sword") {
+      const sw = swordById(o.id);
+      if (!this.inv.swords.includes(sw.id)) this.inv.swords.push(sw.id);
+      msg = `「${sw.name}」 구매 완료! 바로 들거나 가방(I)에서 고를 수 있어요`;
+    } else {
+      const p = perkById(o.id);
+      const cur = p ? this.inv.perks[p.id] || 0 : 0;
+      if (!p || cur >= p.max) { o.bought = true; return; }
+      this.inv.perks[p.id] = cur + 1;
+      w.syncPerks(this.inv.perks);
+      msg = `「${p.name}」 Lv.${cur + 1}  ·  ${PERK_EFFECT[p.id](cur + 1)}`;
+    }
+    this.inv.bank -= o.price;
+    o.bought = true;
     this.save();
+    this.syncVendors();
     this.snd.play("card");
-    this.shopSay(`「${sw.name}」 구매 완료! '장착하기'를 눌러 들어 보세요`);
+    this.shopSay(msg);
   }
 
-  buyPerk(id: string) {
-    const p = perkById(id);
-    if (!p) return;
-    const lv = this.inv.perks[id] || 0;
-    if (lv >= p.max) return;
-    const cost = perkCost(p, lv);
-    if (this.inv.bank < cost) { this.shopSay("캐시가 모자라요. 탑에서 금화를 더 모아 오세요", false); return; }
-    this.inv.bank -= cost;
-    this.inv.perks[id] = lv + 1;
-    this.save();
+  craft(id: string) {
+    const r = RECIPES.find((x) => x.id === id);
+    if (!r) return;
+    const b = this.world.bag;
+    const why = craftCheck(b, r);
+    if (why) { this.snd.play("click"); this.shopSay(why, false); return; }
+    this.shopSay(applyCraft(b, r));
     this.snd.play("card");
-    this.shopSay(`「${p.name}」 Lv.${lv + 1}  ·  ${PERK_EFFECT[id](lv + 1)}`);
   }
 
   equip(id: string) {
-    if (!this.inv.swords.includes(id) || this.inv.sword === id) return;
+    const w = this.world;
+    if (!this.inv.swords.includes(id) || (w.sword.id === id && this.inv.sword === id)) return;
+    const sw = swordById(id);
     this.inv.sword = id;
+    w.sword = sw;
+    w.hero.slashCd = 0;
     this.save();
     this.snd.play("card");
-    this.shopSay(`「${swordById(id).name}」 장착! 다음 판부터 들고 시작해요`);
+    this.shopSay(`「${sw.name}」을 들었어요. 다음 판도 이 칼로 시작해요`);
   }
 
   playStory(kind: StoryKind, after: StoryState["after"]) {
@@ -504,16 +536,6 @@ export class Game {
     this.snd.apply();
   }
 
-  download() {
-    if (!this.downloadUrl) return;
-    const a = document.createElement("a");
-    a.href = this.downloadUrl;
-    a.download = "dalmuri-survivor.html";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  }
-
   toTitle() {
     this.saveRun();
     this.runActive = false;
@@ -570,14 +592,22 @@ export class Game {
         else if (c === "KeyN") this.newRun();
         break;
       case "settings": if (c === "Escape") this.closeSettings(); break;
-      case "town":
-        if (c === "Escape") this.closeTown();
-        else if (c === "Digit1") this.openShop("witch");
-        else if (c === "Digit2") this.openShop("smith");
-        else if (c === "KeyI") this.openInv("town");
+      case "market": {
+        const n = this.world.vendor?.offers.length ?? 0;
+        if (c === "Escape") this.closeMarket();
+        else if (/^(Digit|Numpad)[1-6]$/.test(c)) this.buyOffer(Number(c.slice(-1)) - 1);
+        else if (c === "Enter" || c === "NumpadEnter") this.buyOffer(this.sel);
+        else if (c === "ArrowLeft" || c === "KeyA") this.sel = Math.max(0, this.sel - 1);
+        else if (c === "ArrowRight" || c === "KeyD") this.sel = Math.min(n - 1, this.sel + 1);
+        else if ((c === "ArrowUp" || c === "KeyW") && this.sel >= 3) this.sel -= 3;
+        else if ((c === "ArrowDown" || c === "KeyS") && this.sel + 3 < n) this.sel += 3;
         break;
-      case "shop": if (c === "Escape") this.leaveShop(); break;
-      case "inv": if (c === "Escape" || c === "KeyI") this.closeInv(); break;
+      }
+      case "inv":
+        if (c === "Escape" || c === "KeyI") this.closeInv();
+        else if (c === "ArrowLeft" || c === "KeyA") this.setInvTab(-1);
+        else if (c === "ArrowRight" || c === "KeyD") this.setInvTab(1);
+        break;
       case "story":
         if (c === "Escape") this.endStory();
         else if (ok) this.storyNext();
@@ -587,6 +617,8 @@ export class Game {
         if (c === "Escape" || c === "KeyP") this.pause();
         else if (c === "KeyQ" || c === "KeyK") this.world.input.parry = true;
         else if (c === "KeyE") this.world.input.gather = true;
+        else if (c === "Digit1" || c === "Numpad1") this.world.input.potion = true;
+        else if (c === "Digit2" || c === "Numpad2") this.world.input.bomb = true;
         else if (c === "KeyI") this.openInv("play");
         break;
       case "pause":
@@ -619,13 +651,23 @@ export class Game {
   }
 
   toggleFull() {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void (this.canvas.parentElement || this.canvas).requestFullscreen?.();
+    const fail = () => {
+      const text = "이 화면에서는 전체화면을 켤 수 없어요";
+      this.fullMsg = { text, t: 3 };
+      if (this.scene === "play") this.world.say(text, C.pink);
+    };
+    try {
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+      else if (!document.fullscreenEnabled) fail();
+      else (this.canvas.parentElement || this.canvas).requestFullscreen().catch(fail);
+    } catch {
+      fail();
+    }
   }
 
   private pad() {
     const p = navigator.getGamepads?.()[0];
-    if (!p) return { x: 0, y: 0, dash: false, slash: false, aim: false, ax: 0, ay: 0 };
+    if (!p) return { x: 0, y: 0, dash: false, slash: false, gather: false, aim: false, ax: 0, ay: 0 };
     const dz = (v: number) => (Math.abs(v) < 0.2 ? 0 : v);
     const prev = this.padPrev;
     const now = p.buttons.map((b) => b.pressed);
@@ -639,6 +681,8 @@ export class Game {
       else {
         if (edge(1)) this.world.input.parry = true;
         if (edge(3)) this.world.input.gather = true;
+        if (edge(4)) this.world.input.potion = true;
+        if (edge(6)) this.world.input.bomb = true;
       }
     }
     if (this.scene === "levelup" && edge(3)) { if (this.world.swordPick) this.skipSword(); else this.reroll(); }
@@ -649,19 +693,21 @@ export class Game {
       else if (this.scene === "over" || this.scene === "win") this.startRun();
       else if (this.scene === "clear") this.nextFloorGo();
       else if (this.scene === "levelup") this.pickCard(this.sel);
+      else if (this.scene === "market") this.buyOffer(this.sel);
     }
     if (edge(1)) {
       if (this.scene === "title" && this.menu === "start") this.back();
       else if (this.scene === "settings") { if (this.codeOpen) this.closeCode(); else this.closeSettings(); }
-      else if (this.scene === "town") this.closeTown();
-      else if (this.scene === "shop") this.leaveShop();
+      else if (this.scene === "market") this.closeMarket();
       else if (this.scene === "inv") this.closeInv();
       else if (this.scene === "story") this.endStory();
     }
     if (this.scene === "levelup" && (edge(14) || edge(15))) this.sel = (this.sel + (edge(14) ? 2 : 1)) % 3;
+    if (this.scene === "market" && (edge(14) || edge(15))) this.sel = clamp(this.sel + (edge(14) ? -1 : 1), 0, Math.max(0, (this.world.vendor?.offers.length ?? 1) - 1));
+    if (this.scene === "inv" && (edge(4) || edge(5))) this.setInvTab(edge(4) ? -1 : 1);
     const rx = dz(p.axes[2] || 0), ry = dz(p.axes[3] || 0);
     const hero = this.world.hero;
-    return { slash: !!now[2], aim: Math.hypot(rx, ry) > 0.4, ax: hero.x + rx * 200, ay: hero.y + ry * 200, x: dz(p.axes[0] || 0) + (now[15] ? 1 : 0) - (now[14] ? 1 : 0), y: dz(p.axes[1] || 0) + (now[13] ? 1 : 0) - (now[12] ? 1 : 0), dash: !!(now[0] || now[5] || now[7]) };
+    return { slash: !!now[2], gather: !!now[3], aim: Math.hypot(rx, ry) > 0.4, ax: hero.x + rx * 200, ay: hero.y + ry * 200, x: dz(p.axes[0] || 0) + (now[15] ? 1 : 0) - (now[14] ? 1 : 0), y: dz(p.axes[1] || 0) + (now[13] ? 1 : 0) - (now[12] ? 1 : 0), dash: !!(now[0] || now[5] || now[7]) };
   }
 
   private frame(now: number) {
@@ -692,6 +738,7 @@ export class Game {
     if (this.lockT > 0) { this.lockT -= dt; this.clicked = false; }
     if (this.shopMsg.t > 0) this.shopMsg.t -= dt;
     if (this.codeMsg.t > 0) this.codeMsg.t -= dt;
+    if (this.fullMsg.t > 0) this.fullMsg.t -= dt;
     const sc = this.scene;
 
     if (sc === "play") {
@@ -701,12 +748,14 @@ export class Game {
       w.input.y = (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0) - (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) + pad.y;
       w.input.dash = k.has("Space") || k.has("ShiftLeft") || k.has("ShiftRight") || pad.dash;
       w.input.slash = this.mouseL || k.has("KeyJ") || pad.slash;
+      w.input.gatherHold = k.has("KeyE") || pad.gather;
       if (pad.aim) { w.input.aim = true; w.input.ax = pad.ax; w.input.ay = pad.ay; }
       else if (this.mx >= 0) { w.input.aim = true; w.input.ax = w.cam.x + this.mx - W / 2; w.input.ay = w.cam.y + this.my - H / 2; }
       else w.input.aim = false;
       w.update(dt * (w.slowT > 0 ? 0.45 : 1));
       this.snd.intensity = w.time < 60 ? 0 : w.time < 240 ? 1 : 2;
-      if (w.state === "play" && w.pending > 0) this.beginBless();
+      if (w.state === "play" && w.pending > 0) { w.wantMarket = false; this.beginBless(); }
+      else if (w.wantMarket) { w.wantMarket = false; if (w.state === "play" && !w.cine) this.openMarket(); }
       if (w.state !== "play") {
         if (w.state !== "cleared" && this.runActive) { this.runActive = false; this.dropRun(); }
         if (w.endT > 1.8) this.finish();
@@ -714,6 +763,8 @@ export class Game {
         this.saveT = 0;
         this.saveRun();
       }
+    } else if (sc === "market") {
+      this.marketT += dt;
     } else if (sc === "bless") {
       this.blessT += dt;
       if (this.blessT >= BLESS_TIME) {
@@ -738,9 +789,7 @@ export class Game {
     if (cur === "title" || (cur === "settings" && this.settingsFrom === "title")) {
       if (cur === "title") drawTitle(this, g, this.t);
       else drawSettings(this, g, this.t);
-    } else if (cur === "town") drawTown(this, g, this.t);
-    else if (cur === "shop") drawShop(this, g, this.t);
-    else if (cur === "inv" && this.invFrom === "town") drawInventory(this, g, this.t);
+    } else if (cur === "market") drawMarket(this, g, this.t);
     else if (cur === "story") drawStory(this, g, this.t);
     else {
       const calm = cur === "pause" || cur === "levelup" || cur === "bless" || cur === "settings" || cur === "inv" || cur === "clear";

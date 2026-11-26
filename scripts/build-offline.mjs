@@ -1,10 +1,12 @@
-// 인터넷·서버 없이 더블클릭으로 열리는 단일 HTML 파일을 만든다. (npm run build:offline)
+// 윈도우 실행 파일(exe)이 불러올 단일 HTML 파일을 desktop/game.html 로 만든다. (npm run build:offline)
+// 저장소에는 올리지 않는 중간 파일이고, 브라우저용으로 내려받게 하지 않는다.
 import { build } from "vite";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const tmp = "/tmp/dalmuri-offline";
-const target = ".baze-files/outputs/dalmuri-survivor.html";
+const tmp = join(tmpdir(), "dalmuri-offline");
+const target = "desktop/game.html";
 rmSync(tmp, { recursive: true, force: true });
 
 await build({
@@ -28,9 +30,5 @@ html = html.replace(/<script type="module"[^>]*src="([^"]+)"[^>]*><\/script>/, (
 });
 if (/<script[^>]*\ssrc=|<link[^>]*rel="(stylesheet|modulepreload)"/.test(html)) throw new Error("외부 파일 참조가 남아 있어요");
 
-// 파일 탭용 사본과, 앱 화면 아래 "내 PC에 내려받기" 링크가 내려주는 사본
-mkdirSync(".baze-files/outputs", { recursive: true });
-mkdirSync("public", { recursive: true });
 writeFileSync(target, html);
-writeFileSync("public/dalmuri-survivor.html", html);
-console.log(`${target}  ${(statSync(target).size / 1024).toFixed(0)} KB (public/ 에도 복사)`);
+console.log(`${target}  ${(statSync(target).size / 1024).toFixed(0)} KB`);

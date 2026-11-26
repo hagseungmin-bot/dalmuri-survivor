@@ -1,4 +1,5 @@
-import { cardById, cardDesc, type Card } from "./data";
+import { MATS, MAT_IDS, MAT_MAX, itemIcon, matIcon, shieldById } from "./craft";
+import { cardById, cardDesc, isFinale, type Card } from "./data";
 import { FONT } from "./fx";
 import type { Game } from "./index";
 import { swordById, type Sword } from "./shop";
@@ -103,6 +104,12 @@ export function icon(g: G, id: string, x: number, y: number, s: number, rgb: str
     case "magnet": g.beginPath(); g.arc(0, 0, 11, Math.PI, 0); g.lineTo(11, 14); g.moveTo(-11, 0); g.lineTo(-11, 14); g.stroke(); break;
     case "regen": path([0, -14, 0, 14]); g.stroke(); path([-14, 0, 14, 0]); g.stroke(); break;
     case "wisdom": path([0, -17, 5, -5, 17, 0, 5, 5, 0, 17, -5, 5, -17, 0, -5, -5], true); g.fill(); break;
+    case "coin": g.beginPath(); g.arc(0, 0, 15, 0, TAU); g.stroke(); g.beginPath(); g.arc(0, 0, 7, 0, TAU); g.fill(); break;
+    case "crit": g.beginPath(); g.arc(0, 0, 10, 0, TAU); g.stroke(); path([0, -19, 0, -12]); g.stroke(); path([0, 12, 0, 19]); g.stroke(); path([-19, 0, -12, 0]); g.stroke(); path([12, 0, 19, 0]); g.stroke(); g.beginPath(); g.arc(0, 0, 2.8, 0, TAU); g.fill(); break;
+    case "slash": path([-14, -16, 4, 16]); g.stroke(); path([-5, -17, 13, 11]); g.stroke(); path([4, -16, 18, 6]); g.stroke(); break;
+    case "dash": path([-17, -9, -5, -9]); g.stroke(); path([-19, 0, -3, 0]); g.stroke(); path([-17, 9, -5, 9]); g.stroke(); path([3, -13, 17, 0, 3, 13]); g.stroke(); break;
+    case "parry": g.beginPath(); g.moveTo(0, -17); g.lineTo(14, -11); g.lineTo(13, 4); g.quadraticCurveTo(10, 14, 0, 18); g.quadraticCurveTo(-10, 14, -13, 4); g.lineTo(-14, -11); g.closePath(); g.stroke(); break;
+    case "revive": g.beginPath(); g.moveTo(0, 15); g.bezierCurveTo(-24, 0, -14, -18, 0, -8); g.bezierCurveTo(14, -18, 24, 0, 0, 15); g.stroke(); path([0, -2, 0, 8]); g.stroke(); path([-5, 3, 5, 3]); g.stroke(); break;
   }
   g.restore();
 }
@@ -207,7 +214,8 @@ export function drawHud(G: Game, g: G, overlay = false) {
   g.arc(27, 72, 8, 0, TAU);
   g.fill();
   outlined(g, `${h.cash}`, 44, 73, 22, "#ffe27a", "left");
-  if (!overlay) shroomMarks(G, g);
+  matsRow(G, g);
+  if (!overlay) fieldMarks(G, g);
 
   const bosses = overlay ? [] : w.enemies.filter((e) => e.boss && !e.dead).slice(0, 2);
   const boss = bosses.length > 0;
@@ -224,7 +232,7 @@ export function drawHud(G: Game, g: G, overlay = false) {
 
   if (w.banner.t > 0 && !overlay) {
     g.globalAlpha = Math.min(1, w.banner.t * 2);
-    outlined(g, w.banner.text, W / 2, boss ? 150 : 110, 34, `rgb(${w.banner.rgb})`);
+    outlined(g, w.banner.text, W / 2, boss ? 162 : 158, 34, `rgb(${w.banner.rgb})`);
     g.globalAlpha = 1;
   }
 
@@ -256,63 +264,146 @@ export function drawHud(G: Game, g: G, overlay = false) {
   g.fillRect(126, H - 60, 310, 10);
   g.fillStyle = dc >= 1 ? "#7ae8ff" : "#4a7ab0";
   g.fillRect(126, H - 60, 310 * dc, 10);
-  const chip = (label: string, x: number, frac: number) => {
+  const chip = (label: string, x: number, frac: number, off = false) => {
     const ready = frac >= 1;
-    txt(g, label, x, H - 36, 13, ready ? "#e8e2ff" : "#7a72a8", "left", 700);
+    txt(g, label, x, H - 40, 13, off ? "#ff8aa0" : ready ? "#e8e2ff" : "#7a72a8", "left", 700);
     g.fillStyle = "rgba(0,0,0,.6)";
-    g.fillRect(x, H - 26, 92, 4);
-    g.fillStyle = ready ? "#7ae8ff" : "#4a7ab0";
-    g.fillRect(x, H - 26, 92 * Math.max(0, Math.min(1, frac)), 4);
+    g.fillRect(x, H - 31, 92, 4);
+    g.fillStyle = off ? "#5a3a58" : ready ? "#7ae8ff" : "#4a7ab0";
+    g.fillRect(x, H - 31, 92 * (off ? 1 : Math.max(0, Math.min(1, frac))), 4);
   };
   chip("대시 Space", 126, dc);
   chip(`${w.sword.name} 클릭`, 232, 1 - Math.max(0, h.slashCd) / w.sword.cd);
-  chip("패링 우클릭", 338, h.parryT > 0 ? 1 : 1 - Math.max(0, h.parryCd) / PARRY_CD);
+  const sh = shieldById(w.bag.shield);
+  const broken = w.bag.dur <= 0;
+  chip(broken ? "방패 부서짐!" : "패링 우클릭", 338, h.parryT > 0 ? 1 : 1 - Math.max(0, h.parryCd) / PARRY_CD, broken);
+  pips(g, 338, H - 24, 92, sh.max, w.bag.dur, sh.rgb, w.bag.dur <= 2, t6(G));
 
-  let ix = 478;
+  const room = 1062 - 8 - 478;
   const ids = Object.keys(h.weapons).concat(Object.keys(h.passives));
+  const step = Math.min(58, room / Math.max(1, ids.length));
+  const iw = Math.min(52, step - 6);
+  let ix = 478;
   for (const id of ids) {
     const c = cardById(id);
     const lv = h.weapons[id] || h.passives[id];
-    panel(g, ix, H - 70, 52, 56, c.rgb, 0.7);
+    const fin = lv >= 10;
+    panel(g, ix, H - 70, iw, 56, fin ? C.gold : c.rgb, 0.7);
     g.globalCompositeOperation = "lighter";
-    drawGlow(g, c.rgb, ix + 26, H - 50, 26, 0.4);
+    drawGlow(g, fin ? C.gold : c.rgb, ix + iw / 2, H - 50, 26, fin ? 0.65 : 0.4);
     g.globalCompositeOperation = "source-over";
-    icon(g, id, ix + 26, H - 50, 30, c.rgb);
-    txt(g, `Lv${lv}`, ix + 26, H - 24, 13, "#fff", "center", 800);
-    ix += 58;
+    icon(g, id, ix + iw / 2, H - 50, 30, c.rgb);
+    txt(g, fin ? "종결" : `Lv${lv}`, ix + iw / 2, H - 24, 13, fin ? "#ffe27a" : "#fff", "center", 800);
+    ix += step;
+  }
+
+  panel(g, W - 218, H - 118, 204, 104, C.gold, 0.7);
+  slot(g, "1", W - 214, "potion", w.bag.potion, "회복약", w.potionCd > 0 || h.hp >= h.maxHp - 0.5);
+  slot(g, "2", W - 114, "bomb", w.bag.bomb, "달빛 폭탄", w.bombCd > 0);
+}
+
+const t6 = (G: Game) => 0.5 + 0.5 * Math.sin(G.t * 8);
+
+function pips(g: G, x: number, y: number, w: number, n: number, filled: number, rgb: string, warn: boolean, pulse: number) {
+  const gap = n > 10 ? 1.5 : 2;
+  const pw = (w - gap * (n - 1)) / n;
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = i < filled ? (warn ? `rgba(255,${Math.round(120 + 70 * pulse)},100,1)` : `rgb(${rgb})`) : "rgba(255,255,255,.16)";
+    g.fillRect(x + i * (pw + gap), y, pw, 7);
   }
 }
 
-function shroomMarks(G: Game, g: G) {
+function slot(g: G, key: string, x: number, kind: "potion" | "bomb", count: number, label: string, wait: boolean) {
+  const y = H - 114, w = 94, h = 96;
+  g.save();
+  g.globalAlpha = count > 0 ? 1 : 0.42;
+  g.beginPath();
+  g.roundRect(x, y, w, h, 12);
+  g.fillStyle = "rgba(36,24,90,.75)";
+  g.fill();
+  g.strokeStyle = kind === "potion" ? "rgba(255,106,154,.6)" : "rgba(160,124,255,.7)";
+  g.lineWidth = 1.5;
+  g.stroke();
+  itemIcon(g, kind, x + w / 2, y + 44, 46);
+  if (count > 0 && wait) {
+    g.fillStyle = "rgba(4,2,20,.5)";
+    g.beginPath();
+    g.roundRect(x, y, w, h, 12);
+    g.fill();
+  }
+  g.restore();
+  g.beginPath();
+  g.arc(x + 17, y + 17, 11, 0, TAU);
+  g.fillStyle = "rgba(255,255,255,.9)";
+  g.fill();
+  txt(g, key, x + 17, y + 18, 15, "#1b1240", "center", 900);
+  txt(g, `×${count}`, x + w - 10, y + 18, 18, count > 0 ? "#fff" : "#8a82b8", "right", 900);
+  txt(g, label, x + w / 2, y + h - 11, 14, count > 0 ? "#e8e2ff" : "#8a82b8", "center", 800);
+}
+
+function matsRow(G: Game, g: G) {
+  const m = G.world.bag.mats;
+  panel(g, 14, 92, 296, 40, C.violet, 0.62);
+  MAT_IDS.forEach((id, i) => {
+    const x = 26 + i * 72;
+    matIcon(g, id, x + 12, 113, 28);
+    txt(g, String(m[id]), x + 32, 113, 20, m[id] >= MAT_MAX ? "#ffe27a" : m[id] > 0 ? "#fff" : "#7a72a8", "left", 900);
+  });
+}
+
+function edgeArrow(G: Game, g: G, wx: number, wy: number, rgb: string, size = 1, label = "") {
   const w = G.world;
   const h = w.hero;
+  const sx = wx - w.cam.x + W / 2, sy = wy - w.cam.y + H / 2;
+  if (sx > 30 && sx < W - 30 && sy > 90 && sy < H - 130) return;
+  const a = Math.atan2(wy - h.y, wx - h.x);
+  const mx = Math.min(W / 2 - 46, Math.max(-(W / 2 - 46), Math.cos(a) * 2000));
+  const my = Math.min(H / 2 - 150, Math.max(-(H / 2 - 120), Math.sin(a) * 2000));
+  const k = Math.min(Math.abs(mx) / (Math.abs(Math.cos(a)) * 2000 || 1), Math.abs(my) / (Math.abs(Math.sin(a)) * 2000 || 1));
+  const px = W / 2 + Math.cos(a) * 2000 * k, py = H / 2 - 10 + Math.sin(a) * 2000 * k;
+  g.save();
+  g.translate(px, py);
+  g.save();
+  g.rotate(a);
+  g.scale(size, size);
+  g.globalCompositeOperation = "lighter";
+  g.globalAlpha = 0.6 + 0.3 * Math.sin(G.t * 6);
+  g.drawImage(glow(rgb), -36, -36, 72, 72);
+  g.globalCompositeOperation = "source-over";
+  g.globalAlpha = 1;
+  g.fillStyle = `rgb(${rgb})`;
+  g.beginPath();
+  g.moveTo(14, 0); g.lineTo(-8, -10); g.lineTo(-8, 10);
+  g.closePath();
+  g.fill();
+  g.restore();
+  if (label) outlined(g, label, -Math.cos(a) * 46, -Math.sin(a) * 30, 17, `rgb(${rgb})`);
+  g.restore();
+}
+
+function fieldMarks(G: Game, g: G) {
+  const w = G.world;
+  const at = (x: number, y: number) => [x - w.cam.x + W / 2, y - w.cam.y + H / 2] as const;
   w.shrooms.forEach((s, i) => {
-    const sx = s.x - w.cam.x + W / 2, sy = s.y - w.cam.y + H / 2;
-    if (i === w.near) {
+    if (i === w.near && w.target === "shroom") {
+      const [sx, sy] = at(s.x, s.y);
       outlined(g, "E  채집", sx, sy - 96, 22, "#ffd0f5");
-      return;
-    }
-    if (sx > 30 && sx < W - 30 && sy > 90 && sy < H - 130) return;
-    const a = Math.atan2(s.y - h.y, s.x - h.x);
-    const mx = Math.min(W / 2 - 46, Math.max(-(W / 2 - 46), Math.cos(a) * 2000));
-    const my = Math.min(H / 2 - 150, Math.max(-(H / 2 - 120), Math.sin(a) * 2000));
-    const k = Math.min(Math.abs(mx) / (Math.abs(Math.cos(a)) * 2000 || 1), Math.abs(my) / (Math.abs(Math.sin(a)) * 2000 || 1));
-    const px = W / 2 + Math.cos(a) * 2000 * k, py = H / 2 - 10 + Math.sin(a) * 2000 * k;
-    g.save();
-    g.translate(px, py);
-    g.rotate(a);
-    g.globalCompositeOperation = "lighter";
-    g.globalAlpha = 0.6 + 0.3 * Math.sin(G.t * 6);
-    g.drawImage(glow("255,150,235"), -36, -36, 72, 72);
-    g.globalCompositeOperation = "source-over";
-    g.globalAlpha = 1;
-    g.fillStyle = "#ffb0ee";
-    g.beginPath();
-    g.moveTo(14, 0); g.lineTo(-8, -10); g.lineTo(-8, 10);
-    g.closePath();
-    g.fill();
-    g.restore();
+    } else edgeArrow(G, g, s.x, s.y, "255,150,235");
   });
+  w.nodes.forEach((n, i) => {
+    const m = MATS[n.id];
+    if (i === w.nearNode && w.target === "node") {
+      const [sx, sy] = at(n.x, n.y);
+      outlined(g, `E 꾹 누르기  ·  ${m.name}`, sx, sy - 84, 21, `rgb(${m.rgb})`);
+    } else edgeArrow(G, g, n.x, n.y, m.rgb, 0.8);
+  });
+  const v = w.vendor;
+  if (v) {
+    if (w.target === "vendor") {
+      const [sx, sy] = at(v.x, v.y);
+      outlined(g, "E  야시장 열기", sx, sy - 206, 24, "#ffe27a");
+    } else edgeArrow(G, g, v.x, v.y, C.gold, 1.3, "야시장");
+  }
 }
 
 export function drawCine(g: G, c: Cine) {
@@ -352,12 +443,14 @@ function card(G: Game, g: G, c: Card, i: number, x: number, y: number, w: number
   const sel = G.sel === i;
   const sw = c.kind === "sword" ? swordById(c.id) : null;
   const lv = sw || c.id === "heal" ? 0 : (c.kind === "weapon" ? G.world.hero.weapons : G.world.hero.passives)[c.id] || 0;
+  const fin = !sw && c.id !== "heal" && isFinale(c, lv);
+  const rgb = fin ? C.gold : c.rgb;
   const dy = sel ? -10 + Math.sin(t * 6) * 2 : 0;
   g.save();
   g.translate(0, dy);
   g.globalCompositeOperation = "lighter";
-  g.globalAlpha = sel ? 0.75 : 0.3;
-  g.drawImage(glow(c.rgb), x - 50, y - 50, w + 100, h + 100);
+  g.globalAlpha = (sel ? 0.75 : 0.3) + (fin ? 0.25 + 0.1 * Math.sin(t * 5) : 0);
+  g.drawImage(glow(rgb), x - 50, y - 50, w + 100, h + 100);
   g.globalAlpha = 1;
   g.globalCompositeOperation = "source-over";
   g.beginPath();
@@ -367,18 +460,28 @@ function card(G: Game, g: G, c: Card, i: number, x: number, y: number, w: number
   gr.addColorStop(1, "rgba(12,8,40,.97)");
   g.fillStyle = gr;
   g.fill();
-  g.strokeStyle = `rgba(${c.rgb},${sel ? 1 : 0.6})`;
-  g.lineWidth = sel ? 3 : 1.5;
+  g.strokeStyle = `rgba(${rgb},${sel || fin ? 1 : 0.6})`;
+  g.lineWidth = fin ? 4 : sel ? 3 : 1.5;
   g.stroke();
   g.globalCompositeOperation = "lighter";
-  drawGlow(g, c.rgb, x + w / 2, y + 100, 80, sel ? 0.55 : 0.3);
+  drawGlow(g, rgb, x + w / 2, y + 100, 80, sel ? 0.55 : 0.3);
   g.globalCompositeOperation = "source-over";
   if (sw) swordIcon(g, sw, x + w / 2, y + 102, 116, t + i);
-  else icon(g, c.id, x + w / 2, y + 100, 74, c.rgb);
+  else icon(g, c.id, x + w / 2, y + 100, 74, fin ? "255,236,150" : c.rgb);
   txt(g, String(i + 1), x + 18, y + 24, 20, "rgba(255,255,255,.55)", "left", 900);
-  txt(g, c.name, x + w / 2, y + 180, 26, "#fff", "center", 900);
-  const tag = sw ? `피해 ${sw.dmg} · 간격 ${sw.cd.toFixed(2)}초` : c.id === "heal" ? "체력 회복" : lv === 0 ? "새로운 마법!" : `Lv.${lv} → Lv.${lv + 1}`;
-  txt(g, tag, x + w / 2, y + 212, 16, !sw && lv === 0 && c.id !== "heal" ? "#ffe27a" : `rgb(${c.rgb})`, "center", 800);
+  if (fin) {
+    g.beginPath();
+    g.roundRect(x + w - 66, y + 12, 52, 26, 13);
+    const bg = g.createLinearGradient(0, y + 12, 0, y + 38);
+    bg.addColorStop(0, "#ffe27a");
+    bg.addColorStop(1, "#f29a22");
+    g.fillStyle = bg;
+    g.fill();
+    txt(g, "종결", x + w - 40, y + 26, 16, "#2a1604", "center", 900);
+  }
+  txt(g, fin ? c.finale!.name : c.name, x + w / 2, y + 180, 26, fin ? "#ffe9a0" : "#fff", "center", 900);
+  const tag = sw ? `피해 ${sw.dmg} · 간격 ${sw.cd.toFixed(2)}초` : c.id === "heal" ? "체력 회복" : fin ? `Lv.${lv} → Lv.${lv + 1}  ·  ${c.name} 종결!` : lv === 0 ? (c.kind === "weapon" ? "새로운 마법!" : "새로운 축복!") : `Lv.${lv} → Lv.${lv + 1}`;
+  txt(g, tag, x + w / 2, y + 212, fin ? 15 : 16, !sw && lv === 0 && c.id !== "heal" ? "#ffe27a" : `rgb(${rgb})`, "center", 800);
   const desc = sw ? sw.desc : c.id === "heal" ? c.desc[0] : cardDesc(c, lv);
   wrapText(g, desc, x + w / 2, y + 258, w - 40, 22, 17);
   g.restore();
@@ -434,7 +537,7 @@ export function drawPause(G: Game, g: G) {
   txt(g, G.pauseSaved ? "지금까지의 진행을 저장했어요" : "", W / 2, 202, 16, "#9fe8ff", "center", 700);
   const x = W / 2 - 160;
   btn(G, g, x, 228, 320, 64, "계속하기", () => G.resume(), true, 26);
-  btn(G, g, x, 306, 320, 54, "인벤토리 (I)", () => G.openInv("pause"), false, 21);
+  btn(G, g, x, 306, 320, 54, "가방 (I)", () => G.openInv("pause"), false, 21);
   const armed = G.isArmed("restart");
   btn(G, g, x, 374, 320, 54, armed ? "한 번 더 누르면 1층부터" : "다시 시작", () => G.restart(), false, armed ? 20 : 21, { danger: armed });
   btn(G, g, x, 442, 320, 54, "설정", () => G.openSettings("pause"), false, 21);

@@ -1,7 +1,8 @@
 import { Sound } from "./audio";
 import { updateEnemies } from "./ai";
-import { CARDS, ENEMIES, spawnTable, type Card, type EnemyType } from "./data";
+import { CARDS, ENEMIES, isFinale, spawnTable, type Card, type EnemyType } from "./data";
 import { Fx } from "./fx";
+import { MATS, MAT_MAX, POTION_HEAL, VENDOR_NAME, cleanBag, newBag, shieldById, type Bag, type MatId, type Offer, type VendorKind } from "./craft";
 import { SWORDS, swordById, swordCard, swordChoices, type Sword } from "./shop";
 import { C, TAU, clamp, rand } from "./util";
 import { updateWeapons } from "./weapons";
@@ -10,6 +11,7 @@ export interface Enemy {
   type: EnemyType; x: number; y: number; r: number; hp: number; maxHp: number; speed: number; dmg: number; xp: number;
   flash: number; slow: number; t: number; face: number; cd: number; bladeCd: number;
   boss: boolean; tier: number; burn: number; burnD: number; poi: number; poiD: number; dotT: number; dead: boolean; kx: number; ky: number; phase: number; ai: number; ai2: number; big: boolean;
+  frozen: number;
 }
 export interface Shot {
   x: number; y: number; vx: number; vy: number; dmg: number; pierce: number; life: number; r: number;
@@ -19,8 +21,13 @@ export interface Gem { x: number; y: number; v: number; rgb: string; magnet: boo
 export interface Shroom { x: number; y: number; t: number }
 export interface Arc { a: number; t: number; max: number; rgb: string; half: number; R: number }
 export interface Cine { t: number; dur: number; x: number; y: number; title: string; sub: string; slam: boolean }
-export interface Strike { x: number; y: number; t: number; delay: number; r: number; dmg: number; kind: "meteor" | "slam"; hit: boolean; rgb?: string; spawn?: number }
-export interface Wave { x: number; y: number; r: number; max: number; speed: number; dmg: number; hits: Enemy[] }
+export interface Strike { x: number; y: number; t: number; delay: number; r: number; dmg: number; kind: "meteor" | "slam"; hit: boolean; rgb?: string; spawn?: number; fin?: boolean }
+export interface Wave { x: number; y: number; r: number; max: number; speed: number; dmg: number; hits: Enemy[]; fin?: boolean }
+export interface MatNode { x: number; y: number; id: MatId; t: number; prog: number }
+export interface MatDrop { x: number; y: number; id: MatId; t: number; vs: number }
+export interface Bomb { x0: number; y0: number; x1: number; y1: number; t: number; dur: number }
+export interface Zone { x: number; y: number; r: number; life: number; max: number; kind: "fire" | "elec"; dmg: number; tick: number }
+export interface Vendor { kind: VendorKind; x: number; y: number; t: number; max: number; offers: Offer[] }
 export interface Decal { x: number; y: number; r: number; life: number; max: number; rgb: string }
 export interface Ghost { x: number; y: number; face: number; life: number }
 export interface HeroState {
@@ -36,12 +43,17 @@ export interface RunSave {
   floor?: number; floorCash?: number; ph?: number;
   sword: string; pending: number; swordQ: number[]; swordDue: { tier: number; t: number }[];
   hero: HeroState; enemies: Enemy[]; gems: Gem[]; shrooms: Shroom[]; shots: Shot[];
+  bag?: Bag; vendorT?: number; nodes?: MatNode[];
 }
 export const RUN_VERSION = 1;
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
 const isPt = (o: unknown) => !!o && num((o as { x: unknown }).x) && num((o as { y: unknown }).y);
 const known = (r: Record<string, number>, kind: "weapon" | "passive") =>
-  Object.fromEntries(Object.entries(r || {}).filter(([id, v]) => num(v) && CARDS.some((c) => c.id === id && c.kind === kind)));
+  Object.fromEntries(
+    Object.entries(r || {})
+      .filter(([id, v]) => num(v) && CARDS.some((c) => c.id === id && c.kind === kind))
+      .map(([id, v]) => [id, Math.min(10, Math.max(1, Math.floor(v)))]),
+  );
 
 export function isRunSave(x: unknown): x is RunSave {
   const r = x as RunSave | null;
@@ -68,6 +80,10 @@ export const FLOOR_INTRO = 2.8;
 export const floorHpMul = (f: number) => 1 + 0.25 * (f - 1);
 export const floorDmgMul = (f: number) => 1 + 0.15 * (f - 1);
 const xpFor = (l: number) => Math.floor(5 + l * 6 + l * l * 0.45);
+export function bombPos(b: Bomb) {
+  const p = Math.min(1, b.t / b.dur);
+  return { x: b.x0 + (b.x1 - b.x0) * p, y: b.y0 + (b.y1 - b.y0) * p - Math.sin(p * Math.PI) * 130 };
+}
 
 const EVENTS: { t: number; kind: "ring" | "boss"; type?: EnemyType; n?: number; both?: boolean }[] = [
   { t: 40, kind: "ring", type: "bat", n: 18 },
@@ -96,8 +112,28 @@ export class World {
   blades: { x: number; y: number; a: number }[] = [];
   timers: { t: number; fn: () => void }[] = [];
   bladeAng = 0;
-  input = { x: 0, y: 0, dash: false, slash: false, parry: false, gather: false, aim: false, ax: 0, ay: 0 };
+  input = { x: 0, y: 0, dash: false, slash: false, parry: false, gather: false, gatherHold: false, potion: false, bomb: false, aim: false, ax: 0, ay: 0 };
   shrooms: Shroom[] = [];
+  nodes: MatNode[] = [];
+  drops: MatDrop[] = [];
+  bombs: Bomb[] = [];
+  zones: Zone[] = [];
+  bag: Bag = newBag();
+  vendor: Vendor | null = null;
+  vendorT = 90;
+  lastVendor: VendorKind | "" = "";
+  canWitch = true;
+  canSmith = true;
+  wantMarket = false;
+  target: "" | "shroom" | "node" | "vendor" = "";
+  nearNode = -1;
+  nodeT = 3;
+  potionCd = 0;
+  bombCd = 0;
+  parryPaid = false;
+  hintT = 0;
+  fin: Record<string, number> = {};
+  shieldT = 30;
   arcs: Arc[] = [];
   cine: Cine | null = null;
   near = -1;
@@ -141,7 +177,10 @@ export class World {
     };
     this.revived = false;
     this.shrooms = []; this.arcs = []; this.cine = null; this.near = -1; this.shroomT = 12;
-    this.input.slash = false; this.input.parry = false; this.input.gather = false;
+    this.input.slash = false; this.input.parry = false; this.input.gather = false; this.input.gatherHold = false; this.input.potion = false; this.input.bomb = false;
+    this.bag = newBag();
+    this.resetField();
+    this.vendorT = rand(80, 110); this.lastVendor = "";
     this.enemies = []; this.shots = []; this.gems = []; this.strikes = []; this.waves = [];
     this.decals = []; this.ghosts = []; this.blades = []; this.timers = [];
     this.time = startAt; this.state = "play"; this.endT = 0; this.pending = 0; this.choices = []; this.swordQ = []; this.swordDue = [];
@@ -153,20 +192,48 @@ export class World {
     this.fx.clear();
   }
 
-  get dmgMul() { return 1 + 0.12 * (this.hero.passives.power || 0); }
-  get cdMul() { return Math.pow(0.92, this.hero.passives.haste || 0); }
-  get speedMul() { return 1 + 0.08 * (this.hero.passives.speed || 0) + 0.03 * (this.perks.speed || 0); }
-  get magnetR() { return 95 * (1 + 0.35 * (this.hero.passives.magnet || 0) + 0.15 * (this.perks.magnet || 0)); }
-  get xpMul() { return 1 + 0.12 * (this.hero.passives.wisdom || 0) + 0.06 * (this.perks.wisdom || 0); }
+  // 패시브 레벨. 10레벨은 종결 효과가 따로 붙고, 일반 효과는 9레벨까지만 쌓여요.
+  pl(id: string) { return this.hero.passives[id] || 0; }
+  fl(id: string) { return Math.min(9, this.pl(id)); }
+  finale(id: string) { return this.pl(id) >= 10; }
+  get dmgMul() { return 1 + 0.12 * this.fl("power") + (this.finale("power") ? 0.48 : 0); }
+  get cdMul() { return Math.pow(0.93, this.fl("haste")) * (this.finale("haste") ? 0.8 : 1); }
+  get speedMul() { return 1 + 0.06 * this.fl("speed") + (this.finale("speed") ? 0.26 : 0) + 0.03 * (this.perks.speed || 0); }
+  get magnetR() { return 95 * (1 + 0.35 * this.fl("magnet") + (this.finale("magnet") ? 1.3 : 0) + 0.15 * (this.perks.magnet || 0)); }
+  get xpMul() { return 1 + 0.12 * this.fl("wisdom") + (this.finale("wisdom") ? 0.6 : 0) + 0.06 * (this.perks.wisdom || 0); }
   get cashMul() { return 1 + 0.15 * (this.perks.coin || 0); }
-  get critP() { return 0.1 + 0.04 * (this.perks.crit || 0); }
+  get critP() { return 0.1 + 0.04 * (this.perks.crit || 0) + (this.finale("power") ? 0.15 : 0); }
   addCash(v: number) {
     const n = Math.max(v, Math.round(v * this.cashMul));
     this.hero.cash += n;
     this.floorCash += n;
   }
 
+  private resetField() {
+    this.nodes = []; this.drops = []; this.bombs = []; this.zones = [];
+    this.vendor = null; this.wantMarket = false; this.target = ""; this.nearNode = -1;
+    this.nodeT = 2; this.potionCd = 0; this.bombCd = 0; this.parryPaid = false; this.hintT = 0; this.fin = {}; this.shieldT = 30;
+  }
+
   after(t: number, fn: () => void) { this.timers.push({ t, fn }); }
+
+  tips: Record<string, boolean> = {};
+  onTip: () => void = () => {};
+
+  // 처음 한 번만 알려 주는 안내예요(이 기기에 기억해요)
+  tip(id: string, text: string, rgb = C.cyan) {
+    if (this.tips[id] || this.banner.t > 0) return;
+    this.tips[id] = true;
+    this.onTip();
+    this.say(text, rgb);
+  }
+
+  // 같은 안내가 연달아 뜨지 않게 해요
+  hint(text: string, rgb = C.pink) {
+    if (this.hintT > 0) return;
+    this.hintT = 2.2;
+    this.say(text, rgb);
+  }
 
   say(text: string, rgb = C.gold) { this.banner = { text, t: 2.6, rgb }; }
 
@@ -188,8 +255,9 @@ export class World {
     return out;
   }
 
-  shoot(x: number, y: number, a: number, dmg: number, pierce: number) {
-    this.shots.push({ x, y, vx: Math.cos(a) * 640, vy: Math.sin(a) * 640, dmg, pierce, life: 1.3, r: 9, hostile: false, rgb: C.violet, hits: [], homing: 3 });
+  shoot(x: number, y: number, a: number, dmg: number, pierce: number, o: { rgb?: string; homing?: number; speed?: number; r?: number; life?: number } = {}) {
+    const sp = o.speed ?? 640;
+    this.shots.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, dmg, pierce, life: o.life ?? 1.3, r: o.r ?? 9, hostile: false, rgb: o.rgb ?? C.violet, hits: [], homing: o.homing ?? 3 });
   }
 
   orb(x: number, y: number, a: number, speed: number, dmg: number, rgb = C.pink, r = 8) {
@@ -206,7 +274,7 @@ export class World {
     const e: Enemy = {
       type, x, y, r: d.r, hp: d.hp * scale * hpMul * fh, maxHp: d.hp * scale * hpMul * fh, speed: d.speed * (1 + Math.min(0.45, t / 1000)) * rand(0.93, 1.07),
       dmg: d.dmg * (1 + t / 700) * floorDmgMul(this.floor), xp: d.xp * fh, flash: 0, slow: 0, t: rand(0, 5), face: 1, cd: rand(1, 3), bladeCd: 0,
-      boss, tier: 0, burn: 0, burnD: 0, poi: 0, poiD: 0, dotT: 0, dead: false, kx: 0, ky: 0, phase: rand(0, TAU), ai: boss ? 2 : 0, ai2: 0, big: d.r > 30,
+      boss, tier: 0, burn: 0, burnD: 0, poi: 0, poiD: 0, dotT: 0, dead: false, kx: 0, ky: 0, phase: rand(0, TAU), ai: boss ? 2 : 0, ai2: 0, big: d.r > 30, frozen: 0,
     };
     this.enemies.push(e);
     return e;
@@ -276,6 +344,7 @@ export class World {
     const h = this.hero;
     if (h.inv > 0 || this.state !== "play") return;
     if (h.parryT > 0) { this.parrySuccess(); return; }
+    for (const n of this.nodes) n.prog = 0;
     h.hp -= dmg;
     this.rumble(Math.min(1, 0.45 + dmg / 40), 260);
     h.inv = 0.85;
@@ -331,6 +400,8 @@ export class World {
     f.ring(e.x, e.y, 4, e.r * 2, 0.35, d.rgb, 3);
     this.snd.play("kill", rand(0.8, 1.3));
     this.hero.kills++;
+    if (e.frozen > 0) this.shatter(e);
+    this.dropMats(e);
     if (e.boss) {
       for (let i = 0; i < 16; i++) this.dropGem(e.x + rand(-90, 90), e.y + rand(-90, 90), e.xp / 8);
       this.dropGem(e.x, e.y, 0, true);
@@ -350,6 +421,36 @@ export class World {
       if (Math.random() < (e.big ? 0.6 : 0.1)) this.dropGem(e.x - 8, e.y + 4, e.big ? 4 : 1, false, true);
       if (Math.random() < (e.type === "golem" ? 0.25 : 0.005)) this.dropGem(e.x + 10, e.y, 0, true);
       if (e.big) f.shake(0.25);
+    }
+  }
+
+  private shatter(e: Enemy) {
+    const f = this.fx;
+    e.frozen = 0;
+    f.burst(e.x, e.y, C.ice, 18, 420, 0.6, 4);
+    f.ring(e.x, e.y, 6, 90, 0.35, C.ice, 5);
+    if (this.shots.length > 300) return;
+    const n = 8;
+    const off = rand(0, TAU);
+    for (let i = 0; i < n; i++) this.shoot(e.x, e.y, off + (i / n) * TAU, 16 + this.hero.lvl * 0.5, 2, { rgb: C.ice, homing: 0, speed: 520, r: 8, life: 0.7 });
+  }
+
+  private dropMat(x: number, y: number, id: MatId) {
+    if (this.drops.length >= 36) return;
+    this.drops.push({ x, y, id, t: 0, vs: 0 });
+  }
+
+  private dropMats(e: Enemy) {
+    const at = (id: MatId, n = 1) => { for (let k = 0; k < n; k++) this.dropMat(e.x + rand(-26, 26), e.y + rand(-20, 20), id); };
+    if (e.boss) { at("herb", 3); at("scrap", 4); at("cloth", 3); at("dust", 2); return; }
+    const r = Math.random();
+    switch (e.type) {
+      case "slime": if (r < 0.03) at("herb"); break;
+      case "bat": if (r < 0.035) at("cloth"); break;
+      case "ghost": if (r < 0.05) at("dust"); break;
+      case "skull": if (r < 0.06) at("scrap"); break;
+      case "mage": if (r < 0.1) at("dust"); break;
+      case "golem": if (r < 0.5) at("scrap", Math.random() < 0.5 ? 2 : 1); else if (r < 0.65) at("cloth"); break;
     }
   }
 
@@ -410,7 +511,7 @@ export class World {
     const pool: { c: Card; w: number }[] = [];
     for (const c of CARDS) {
       const have = (c.kind === "weapon" ? h.weapons : h.passives)[c.id] || 0;
-      if (have < c.max) pool.push({ c, w: c.kind === "weapon" ? (have ? 1.1 : 1.5) : 0.7 });
+      if (have < c.max) pool.push({ c, w: (c.kind === "weapon" ? (have ? 1.1 : 1.5) : 0.7) * (1 + have * 0.07) });
     }
     const out: Card[] = [];
     while (out.length < 3 && pool.length) {
@@ -445,15 +546,33 @@ export class World {
     const h = this.hero;
     if (c.kind === "sword") this.takeSword(c.id);
     else if (c.id === "heal") h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.4);
-    else if (c.kind === "weapon") h.weapons[c.id] = (h.weapons[c.id] || 0) + 1;
     else {
-      h.passives[c.id] = (h.passives[c.id] || 0) + 1;
-      if (c.id === "hp") { h.maxHp += 25; h.hp = Math.min(h.maxHp, h.hp + 25 + h.maxHp * 0.2); }
+      const book = c.kind === "weapon" ? h.weapons : h.passives;
+      const before = book[c.id] || 0;
+      book[c.id] = before + 1;
+      if (c.id === "hp") {
+        const add = before + 1 >= c.max ? 120 : 25;
+        h.maxHp += add;
+        h.hp = Math.min(h.maxHp, h.hp + add + h.maxHp * 0.2);
+      }
+      if (isFinale(c, before)) this.finaleFx(c);
     }
     this.snd.play("card");
     this.pending--;
     this.choices = [];
     if (this.pending > 0) this.rollChoices();
+  }
+
+  private finaleFx(c: Card) {
+    const h = this.hero;
+    const f = this.fx;
+    f.flash(C.white, 0.7);
+    f.shake(0.7);
+    for (let i = 0; i < 5; i++) f.ring(h.x, h.y + 20, 10, 220 + i * 120, 0.8 + i * 0.12, i % 2 ? C.white : c.rgb, 8);
+    f.burst(h.x, h.y, c.rgb, 70, 640, 1.1, 5);
+    f.burst(h.x, h.y, C.white, 24, 500, 0.7, 3, true);
+    this.say(`종결 달성!  ${c.finale!.name}`, c.rgb);
+    this.snd.play("win");
   }
 
   serialize(): RunSave {
@@ -468,6 +587,9 @@ export class World {
       gems: this.gems.map((g) => ({ ...g })),
       shrooms: this.shrooms.map((s) => ({ ...s })),
       shots: this.shots.filter((s) => s.hostile).map((s) => ({ ...s, hits: [] })),
+      bag: { ...this.bag, mats: { ...this.bag.mats } },
+      vendorT: this.vendor ? 40 : this.vendorT,
+      nodes: this.nodes.map((n) => ({ ...n, prog: 0 })),
     };
   }
 
@@ -489,10 +611,13 @@ export class World {
     this.swordQ = [...s.swordQ];
     this.swordDue = s.swordDue.map((d) => ({ ...d }));
     this.pending = Math.max(s.pending, this.swordQ.length);
-    this.enemies = s.enemies.filter((e) => isPt(e) && ENEMIES[e.type] && num(e.hp)).map((e) => ({ ...e, tier: e.tier ?? 0, dead: false, flash: 0 }));
+    this.enemies = s.enemies.filter((e) => isPt(e) && ENEMIES[e.type] && num(e.hp)).map((e) => ({ ...e, tier: e.tier ?? 0, dead: false, flash: 0, frozen: 0 }));
     this.gems = s.gems.filter(isPt).map((g) => ({ ...g }));
     this.shrooms = s.shrooms.filter(isPt).map((m) => ({ ...m }));
     this.shots = s.shots.filter(isPt).map((o) => ({ ...o, hits: [] }));
+    this.bag = cleanBag(s.bag);
+    this.vendorT = num(s.vendorT) ? clamp(s.vendorT as number, 20, 240) : rand(60, 100);
+    this.nodes = (Array.isArray(s.nodes) ? s.nodes : []).filter((n) => isPt(n) && MATS[n.id as MatId]).slice(0, 4).map((n) => ({ x: n.x, y: n.y, id: n.id, t: num(n.t) ? n.t : 0, prog: 0 }));
     for (const b of this.used) b.length = 0;
     this.used.length = 0;
     this.cam = { x: me.x, y: me.y };
@@ -512,7 +637,7 @@ export class World {
       const dx = m > 0.1 ? ix : h.face;
       const dy = m > 0.1 ? iy : 0;
       const n = Math.hypot(dx, dy) || 1;
-      h.dashDx = dx / n; h.dashDy = dy / n; h.dashT = 0.2; h.dashCd = 1.4 * (1 - 0.06 * (this.perks.dash || 0));
+      h.dashDx = dx / n; h.dashDy = dy / n; h.dashT = 0.2; h.dashCd = 1.4 * (1 - 0.06 * (this.perks.dash || 0)) * (this.finale("speed") ? 0.75 : 1);
       h.inv = Math.max(h.inv, 0.38);
       this.fx.ring(h.x, h.y + 40, 10, 130, 0.4, C.cyan, 5);
       this.fx.burst(h.x, h.y + 20, C.cyan, 20, 300, 0.4, 3, true);
@@ -533,7 +658,7 @@ export class World {
     h.y += h.vy * dt;
     if (Math.abs(h.vx) > 25) h.face = h.vx > 0 ? 1 : -1;
     h.anim += dt * (Math.hypot(h.vx, h.vy) > 30 ? 9 : 2.2);
-    const reg = 0.6 * (h.passives.regen || 0) + 0.3 * (this.perks.regen || 0);
+    const reg = 0.6 * this.fl("regen") + (this.finale("regen") ? 2.4 : 0) + (this.finale("hp") ? 1 : 0) + 0.3 * (this.perks.regen || 0);
     if (reg) h.hp = Math.min(h.maxHp, h.hp + reg * dt);
     if (Math.random() < dt * 22) this.fx.emit(h.x + rand(-16, 16), h.y + rand(30, 56), rand(-12, 12), rand(-40, -10), 0.9, 2.4, Math.random() < 0.5 ? C.violet : C.cyan, 1, 0);
   }
@@ -559,13 +684,17 @@ export class World {
     }
     if (inp.parry) {
       inp.parry = false;
-      if (h.parryCd <= 0 && h.parryT <= 0) {
+      if (this.bag.dur <= 0) this.hint("방패가 부서져서 패링할 수 없어요. I 키로 수리하거나 새로 만들어요");
+      else if (h.parryCd <= 0 && h.parryT <= 0) {
         h.parryT = PARRY_TIME + 0.04 * (this.perks.parry || 0);
         h.parryCd = PARRY_CD;
+        this.parryPaid = false;
         this.fx.ring(h.x, h.y, 20, 120, 0.25, C.cyan, 4);
         this.snd.play("blade", 0.6);
       }
     }
+    if (inp.potion) { inp.potion = false; this.drinkPotion(); }
+    if (inp.bomb) { inp.bomb = false; this.throwBomb(); }
     if (inp.slash && h.slashCd <= 0 && h.parryT <= 0) this.slash();
     for (let i = this.arcs.length - 1; i >= 0; i--) if ((this.arcs[i].t += dt) >= this.arcs[i].max) this.arcs.splice(i, 1);
   }
@@ -685,6 +814,7 @@ export class World {
     h.dashCd = Math.max(0, h.dashCd - 0.7);
     if (h.parryFx > 0) return;
     h.parryFx = 0.2;
+    this.wearShield();
     this.hitstop = Math.max(this.hitstop, 0.09);
     this.rumble(0.6, 150);
     f.shake(0.35);
@@ -705,8 +835,222 @@ export class World {
     for (let i = 0; i < 2; i++) this.dropGem(h.x + rand(-40, 40), h.y + rand(-30, 30), 2, false, true);
   }
 
-  private updateShrooms(dt: number) {
+  private wearShield() {
+    if (this.parryPaid) return;
+    this.parryPaid = true;
+    const b = this.bag;
+    const sh = shieldById(b.shield);
     const h = this.hero;
+    const f = this.fx;
+    b.dur = Math.max(0, b.dur - 1);
+    if (b.dur <= 0) {
+      h.parryT = Math.min(h.parryT, 0.05);
+      f.burst(h.x + h.face * 40, h.y + 6, sh.rgb, 30, 520, 0.7, 5);
+      f.burst(h.x + h.face * 40, h.y + 6, C.white, 10, 380, 0.4, 3, true);
+      f.ring(h.x, h.y, 10, 150, 0.45, C.red, 6);
+      f.text(h.x, h.y - 110, "방패가 부서졌어요!", "#ff8aa0", 28);
+      this.snd.play("break");
+      this.say("방패가 부서졌어요! I 키로 수리하거나 새로 만들어요", C.red);
+      this.rumble(0.8, 260);
+    } else if (b.dur <= 2) {
+      f.text(h.x, h.y - 110, `방패 ${b.dur}/${sh.max}`, "#ffd27a", 22);
+    }
+  }
+
+  drinkPotion() {
+    const h = this.hero;
+    const b = this.bag;
+    if (this.potionCd > 0 || this.state !== "play") return;
+    if (b.potion <= 0) { this.hint("회복약이 없어요. I 키에서 약초 2개로 만들어요"); return; }
+    if (h.hp >= h.maxHp - 0.5) { this.hint("체력이 이미 가득해요", C.cyan); return; }
+    b.potion--;
+    this.potionCd = 0.7;
+    const heal = Math.round(h.maxHp * POTION_HEAL);
+    h.hp = Math.min(h.maxHp, h.hp + heal);
+    this.fx.burst(h.x, h.y, C.green, 26, 300, 0.7, 4);
+    this.fx.ring(h.x, h.y + 20, 10, 130, 0.5, C.green, 5);
+    this.fx.text(h.x, h.y - 80, `+${heal}`, "#7dffb0", 30);
+    this.snd.play("heal");
+  }
+
+  throwBomb() {
+    const h = this.hero;
+    const b = this.bag;
+    if (this.bombCd > 0 || this.state !== "play") return;
+    if (b.bomb <= 0) { this.hint("달빛 폭탄이 없어요. I 키에서 쇠조각 2개와 달빛 가루 1개로 만들어요"); return; }
+    let tx: number, ty: number;
+    if (this.input.aim) {
+      const dx = this.input.ax - h.x, dy = this.input.ay - h.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const k = Math.min(d, 440) / d;
+      tx = h.x + dx * k; ty = h.y + dy * k;
+    } else {
+      const t = this.nearest(h.x, h.y, 1, 520)[0];
+      tx = t ? t.x : h.x + h.face * 260;
+      ty = t ? t.y : h.y;
+    }
+    b.bomb--;
+    this.bombCd = 0.6;
+    this.bombs.push({ x0: h.x, y0: h.y, x1: tx, y1: ty, t: 0, dur: 0.55 });
+    this.snd.play("blade", 0.5);
+  }
+
+  private detonate(x: number, y: number) {
+    const f = this.fx;
+    const R = 220;
+    const dmg = (70 + 3 * this.hero.lvl) * (1 + 0.2 * (this.floor - 1));
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const d = Math.hypot(e.x - x, e.y - y);
+      if (d >= R + e.r) continue;
+      e.slow = Math.max(e.slow, 3.5);
+      const k = 420 / (d || 1);
+      this.hurtEnemy(e, dmg, { kx: (e.x - x) * k, ky: (e.y - y) * k });
+    }
+    for (const s of this.shots) if (s.hostile && Math.hypot(s.x - x, s.y - y) < R) s.life = 0;
+    f.ring(x, y, 10, R * 1.2, 0.5, C.violet, 9);
+    f.ring(x, y, 6, R * 0.8, 0.4, C.white, 5);
+    f.burst(x, y, C.violet, 46, 460, 0.8, 6);
+    f.burst(x, y, C.white, 22, 560, 0.5, 3, true);
+    f.shake(0.4);
+    f.flash(C.violet, 0.2);
+    this.decals.push({ x, y, r: R * 0.6, life: 4, max: 4, rgb: C.violet });
+    this.snd.play("boom");
+  }
+
+  private updateBombs(dt: number) {
+    for (let i = this.bombs.length - 1; i >= 0; i--) {
+      const b = this.bombs[i];
+      b.t += dt;
+      const p = bombPos(b);
+      this.fx.emit(p.x, p.y, rand(-20, 20), rand(-20, 20), 0.35, 4, Math.random() < 0.5 ? C.violet : C.white, 1, 0);
+      if (b.t >= b.dur) { this.bombs.splice(i, 1); this.detonate(b.x1, b.y1); }
+    }
+  }
+
+  addZone(z: Omit<Zone, "tick">) {
+    if (this.zones.length >= 26) this.zones.shift();
+    this.zones.push({ ...z, tick: 0.2 });
+  }
+
+  private updateZones(dt: number) {
+    for (let i = this.zones.length - 1; i >= 0; i--) {
+      const z = this.zones[i];
+      z.life -= dt;
+      if (z.life <= 0) { this.zones.splice(i, 1); continue; }
+      const fire = z.kind === "fire";
+      if (Math.random() < dt * 9) this.fx.emit(z.x + rand(-z.r, z.r) * 0.8, z.y + rand(-z.r, z.r) * 0.5, rand(-8, 8), fire ? rand(-70, -30) : rand(-20, 20), 0.5, 3.4, fire ? C.fire : C.cyan, 1, 0);
+      z.tick -= dt;
+      if (z.tick > 0) continue;
+      z.tick = fire ? 0.5 : 0.35;
+      for (const e of this.enemies) {
+        if (e.dead) continue;
+        if (Math.hypot(e.x - z.x, (e.y - z.y) / 0.75) < z.r + e.r * 0.6) {
+          this.hurtEnemy(e, z.dmg);
+          if (!fire) e.slow = Math.max(e.slow, 0.6);
+        }
+      }
+    }
+  }
+
+  addMat(id: MatId, n: number, x = this.hero.x, y = this.hero.y - 40) {
+    const add = n + (this.finale("wisdom") && Math.random() < 0.3 ? 1 : 0);
+    const cur = this.bag.mats[id];
+    const got = Math.min(MAT_MAX - cur, add);
+    if (got <= 0) { this.fx.text(x, y - 30, `${MATS[id].name} 가득`, "#b9b0ff", 18); return; }
+    this.bag.mats[id] = cur + got;
+    this.fx.text(x, y - 30, `${MATS[id].name} +${got}`, `rgb(${MATS[id].rgb})`, 22);
+    this.snd.play("gem", 1.3);
+    this.tip("craft", "I 키로 가방을 열면 재료로 방패·회복약·폭탄을 만들 수 있어요");
+  }
+
+  private spawnNode() {
+    const h = this.hero;
+    const w = [30, 30, 25, 15 + Math.min(10, this.floor * 1.5)];
+    const ids: MatId[] = ["herb", "scrap", "cloth", "dust"];
+    let r = rand(0, w[0] + w[1] + w[2] + w[3]);
+    let k = 0;
+    for (; k < 3; k++) { if ((r -= w[k]) <= 0) break; }
+    const id = ids[k];
+    const a = rand(0, TAU), d = rand(240, 620);
+    const x = h.x + Math.cos(a) * d, y = h.y + Math.sin(a) * d * 0.72;
+    this.nodes.push({ x, y, id, t: 0, prog: 0 });
+    this.fx.ring(x, y, 4, 60, 0.5, MATS[id].rgb, 3);
+    this.tip("node", "반짝이는 재료가 생겼어요! 가까이 가서 E 키를 꾹 눌러 모아요");
+  }
+
+  private collectNode(i: number) {
+    const n = this.nodes.splice(i, 1)[0];
+    const m = MATS[n.id];
+    const amt = n.id === "dust" ? 1 : n.id === "scrap" ? 1 + Math.floor(Math.random() * 3) : 1 + Math.floor(Math.random() * 2);
+    this.fx.burst(n.x, n.y - 8, m.rgb, 20, 300, 0.6, 4);
+    this.fx.ring(n.x, n.y, 6, 90, 0.4, m.rgb, 4);
+    this.addMat(n.id, amt, n.x, n.y - 20);
+    this.nearNode = -1;
+  }
+
+  private spawnVendor() {
+    const kinds: VendorKind[] = [];
+    if (this.canWitch) kinds.push("witch");
+    if (this.canSmith) kinds.push("smith");
+    if (!kinds.length) { this.vendorT = 120; return; }
+    const others = kinds.filter((k) => k !== this.lastVendor);
+    const pool = others.length ? others : kinds;
+    const kind = pool[Math.floor(Math.random() * pool.length)];
+    const h = this.hero;
+    const a = rand(0, TAU), d = rand(300, 400);
+    const x = h.x + Math.cos(a) * d, y = h.y + Math.sin(a) * d * 0.75;
+    this.vendor = { kind, x, y, t: 85, max: 85, offers: [] };
+    this.lastVendor = kind;
+    this.fx.ring(x, y, 10, 200, 0.7, C.gold, 7);
+    this.fx.burst(x, y - 30, C.gold, 30, 380, 0.8, 4);
+    this.say(`${VENDOR_NAME[kind]}가 찾아왔어요! 가까이 가서 E 키를 눌러요`, C.gold);
+    this.snd.play("bell");
+  }
+
+  private updateVendor(dt: number) {
+    const v = this.vendor;
+    if (!v) {
+      this.vendorT -= dt;
+      if (this.vendorT <= 0 && !this.cine && this.time < WIN_TIME - 75) this.spawnVendor();
+      return;
+    }
+    v.t -= dt;
+    if (Math.random() < dt * 6) this.fx.emit(v.x + rand(-30, 30), v.y - rand(20, 120), rand(-8, 8), rand(-30, -12), 1, 3, C.gold, 1, 0);
+    if (v.t > 0) return;
+    this.fx.burst(v.x, v.y - 40, C.gold, 24, 300, 0.7, 4);
+    this.say(`${VENDOR_NAME[v.kind]}가 다음 가게로 떠났어요`, C.cyan);
+    this.vendor = null;
+    this.vendorT = rand(150, 210);
+  }
+
+  private updateDrops(dt: number) {
+    const h = this.hero;
+    const mr = this.magnetR * 0.6;
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const d = this.drops[i];
+      d.t += dt;
+      const dx = h.x - d.x, dy = h.y - d.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      if (dist < mr || d.vs > 0) {
+        d.vs = Math.min(900, d.vs + 1500 * dt);
+        d.x += (dx / dist) * d.vs * dt;
+        d.y += (dy / dist) * d.vs * dt;
+      }
+      if (dist < 30) {
+        this.addMat(d.id, 1, d.x, d.y);
+        this.drops.splice(i, 1);
+      } else if (d.t > 40) this.drops.splice(i, 1);
+    }
+  }
+
+  private updateField(dt: number) {
+    const h = this.hero;
+    const b = this.bag;
+    this.potionCd = Math.max(0, this.potionCd - dt);
+    this.bombCd = Math.max(0, this.bombCd - dt);
+    this.hintT = Math.max(0, this.hintT - dt);
+
     this.shroomT -= dt;
     if (this.shroomT <= 0) {
       if (this.shrooms.length < 3) {
@@ -717,6 +1061,12 @@ export class World {
       }
       this.shroomT = rand(20, 30);
     }
+    this.nodeT -= dt;
+    if (this.nodeT <= 0) {
+      if (this.nodes.length < 4) this.spawnNode();
+      this.nodeT = rand(9, 14);
+    }
+
     this.near = -1;
     let best = 74;
     for (let i = this.shrooms.length - 1; i >= 0; i--) {
@@ -727,9 +1077,48 @@ export class World {
       if (d < best) { best = d; this.near = i; }
       if (Math.random() < dt * 4) this.fx.emit(s.x + rand(-18, 18), s.y - rand(10, 40), rand(-8, 8), rand(-36, -14), 0.9, 2.6, "255,150,235", 1, 0);
     }
-    if (this.input.gather) {
-      this.input.gather = false;
-      if (this.near >= 0) this.gather(this.near);
+    this.nearNode = -1;
+    let nb = 82;
+    for (let i = this.nodes.length - 1; i >= 0; i--) {
+      const n = this.nodes[i];
+      n.t += dt;
+      const d = Math.hypot(n.x - h.x, n.y - h.y);
+      if (d > 1700 || n.t > 80) { this.nodes.splice(i, 1); continue; }
+      if (d < nb) { nb = d; this.nearNode = i; }
+      if (Math.random() < dt * 3) this.fx.emit(n.x + rand(-14, 14), n.y - rand(4, 30), rand(-6, 6), rand(-30, -12), 0.8, 2.4, MATS[n.id].rgb, 1, 0);
+    }
+    this.updateVendor(dt);
+
+    const v = this.vendor;
+    const vd = v ? Math.hypot(v.x - h.x, v.y - h.y) : Infinity;
+    this.target = vd < 140 ? "vendor" : this.near >= 0 ? "shroom" : this.nearNode >= 0 ? "node" : "";
+    const press = this.input.gather;
+    this.input.gather = false;
+    if (press) {
+      if (this.target === "vendor") this.wantMarket = true;
+      else if (this.target === "shroom") this.gather(this.near);
+    }
+    if (this.target === "node" && this.input.gatherHold) {
+      const n = this.nodes[this.nearNode];
+      n.prog += dt / MATS[n.id].hold;
+      if (Math.random() < dt * 40) {
+        const a = rand(0, TAU);
+        this.fx.emit(n.x + Math.cos(a) * 46, n.y - 10 + Math.sin(a) * 30, -Math.cos(a) * 80, -Math.sin(a) * 50, 0.4, 3, MATS[n.id].rgb, 1, 0);
+      }
+      if (n.prog >= 1) this.collectNode(this.nearNode);
+    } else for (const n of this.nodes) if (n.prog > 0) n.prog = Math.max(0, n.prog - dt * 1.6);
+
+    if (this.finale("regen")) {
+      this.shieldT -= dt;
+      if (this.shieldT <= 0) {
+        this.shieldT = 30;
+        const max = shieldById(b.shield).max;
+        if (b.dur < max) {
+          b.dur++;
+          this.fx.text(h.x, h.y - 110, `방패 +1  (${b.dur}/${max})`, "#bfa8ff", 22);
+          this.fx.ring(h.x, h.y, 10, 120, 0.5, C.violet, 5);
+        }
+      }
     }
   }
 
@@ -865,6 +1254,7 @@ export class World {
     f.shake(0.35);
     f.flash(C.fire, 0.16);
     this.decals.push({ x, y, r: r * 0.7, life: 6, max: 6, rgb: C.fire });
+    if ((this.hero.weapons.meteor || 0) >= 10) this.addZone({ x, y, r: r * 0.75, life: 4.5, max: 4.5, kind: "fire", dmg: 7 + this.hero.lvl * 0.4 });
     this.snd.play("boom");
   }
 
@@ -912,6 +1302,7 @@ export class World {
         if (Math.abs(d - w.r) < e.r + 26) {
           w.hits.push(e);
           e.slow = 2.4;
+          if (w.fin && !e.boss) { e.frozen = 2.4; this.fx.burst(e.x, e.y, C.white, 8, 220, 0.5, 3, true); }
           const k = 380 / (d || 1);
           this.hurtEnemy(e, w.dmg, { kx: (e.x - w.x) * k, ky: (e.y - w.y) * k });
           this.fx.burst(e.x, e.y, C.ice, 6, 200, 0.5, 3);
@@ -989,7 +1380,7 @@ export class World {
     const h = this.hero;
     if (h.inv > 0) return;
     for (const e of this.enemies) {
-      if (e.dead) continue;
+      if (e.dead || e.frozen > 0) continue;
       if (Math.hypot(e.x - h.x, e.y - h.y) < e.r * 0.78 + 13) {
         this.hurtHero(e.dmg);
         break;
@@ -1026,7 +1417,7 @@ export class World {
     this.moveHero(dt);
     this.combat(dt);
     this.tickDots(dt);
-    this.updateShrooms(dt);
+    this.updateField(dt);
     while (this.evIdx < EVENTS.length && this.time >= EVENTS[this.evIdx].t) this.runEvent(EVENTS[this.evIdx++]);
     const t = this.time;
     this.acc += dt * (1.7 + (t / 60) * 1.5 + (t > 420 ? ((t - 420) / 60) * 1.4 : 0));
@@ -1038,6 +1429,9 @@ export class World {
     this.updateStrikes(dt);
     this.updateWaves(dt);
     this.updateGems(dt);
+    this.updateDrops(dt);
+    this.updateBombs(dt);
+    this.updateZones(dt);
     this.contact();
     let w = 0;
     for (const e of this.enemies) if (!e.dead) this.enemies[w++] = e;
@@ -1064,6 +1458,9 @@ export class World {
       else if (!g.heart) h.xp += g.v * this.xpMul;
     }
     this.gems.length = 0;
+    for (const d of this.drops) this.bag.mats[d.id] = Math.min(MAT_MAX, this.bag.mats[d.id] + 1);
+    this.drops.length = 0; this.bombs.length = 0; this.zones.length = 0;
+    this.vendor = null; this.wantMarket = false;
     this.levelUp(false);
     for (let i = 0; i < 6; i++) f.ring(h.x, h.y, 10, 300 + i * 200, 0.9 + i * 0.2, i % 2 ? C.white : C.gold, 8);
     f.flash(C.white, 0.8);
@@ -1079,7 +1476,9 @@ export class World {
     this.decals = []; this.ghosts = []; this.blades = []; this.timers = [];
     this.shrooms = []; this.arcs = []; this.cine = null; this.near = -1;
     this.hitstop = 0; this.slowT = 0; this.gemCombo = 0; this.floorCash = 0;
-    this.input.slash = false; this.input.parry = false; this.input.gather = false;
+    this.input.slash = false; this.input.parry = false; this.input.gather = false; this.input.gatherHold = false; this.input.potion = false; this.input.bomb = false;
+    this.resetField();
+    this.vendorT = rand(70, 100);
     h.hp = h.maxHp; h.inv = 2.5; h.vx = h.vy = 0; h.dashT = 0; h.parryT = 0; h.slashCd = 0;
     this.state = "play";
     this.endT = 0;

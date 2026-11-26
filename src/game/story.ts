@@ -289,7 +289,7 @@ export function drawClear(G: Game, g: G, t: number) {
   txt(g, "이번 층에서 번 캐시", cx - 230, 354, 18, "#ffe27a", "left", 800);
   txt(g, `+${c.total}`, cx + 230, 354, 32, "#ffe27a", "right", 900);
   txt(g, `모은 금화 ${c.cash}  ·  생존 ${c.time}  ·  ${c.floor}층 보너스 ${c.bonus}`, cx - 230, 398, 16, "#d8d2ff", "left", 600);
-  txt(g, "마을에서 칼과 패시브를 살 때 써요", cx - 230, 426, 15, "#9a92d8", "left", 600);
+  txt(g, "찾아오는 상인에게 칼과 패시브를 살 때 써요", cx - 230, 426, 15, "#9a92d8", "left", 600);
   txt(g, `다음은 ${c.next}층  ·  몬스터가 더 강해져요 (체력 +25%)`, cx, 468, 17, "#ffb0b8", "center", 800);
   btn(G, g, cx - 270, 530, 330, 66, `${c.next}층으로 (Enter)`, () => G.nextFloorGo(), true, 26);
   btn(G, g, cx + 76, 530, 194, 66, "타이틀로", () => G.toTitle(), false, 21);

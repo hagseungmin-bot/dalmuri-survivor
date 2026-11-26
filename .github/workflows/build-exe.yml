@@ -13,10 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: 게임 파일 복사
-        shell: bash
-        run: cp public/dalmuri-survivor.html desktop/game.html
-      - name: 설치
+      - name: 게임 설치
+        run: npm ci
+      - name: 게임 파일 만들기
+        run: npm run build:offline
+      - name: 실행 파일 도구 설치
         working-directory: desktop
         run: npm install
       - name: exe 만들기
