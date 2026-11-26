@@ -4,7 +4,7 @@ import { RECIPES, applyCraft, craftCheck, makeOffers } from "./craft";
 import { Fx } from "./fx";
 import { Renderer } from "./render";
 import { drawSettings, drawTitle } from "./menu";
-import { PERKS, PERK_EFFECT, SWORDS, applyAllCode, perkById, swordById, type Save } from "./shop";
+import { FAST_MUL, PERKS, PERK_EFFECT, SWORDS, applyAllCode, gadgetById, perkById, swordById, type GadgetId, type Save } from "./shop";
 import { BLESS_TIME, STORY, drawBless, drawClear, drawFloorIntro, drawStory, slideReveal, type ClearInfo, type StoryKind, type StoryState } from "./story";
 import { drawInventory, drawMarket } from "./market";
 import { drawCine, drawEnd, drawHud, drawLevelUp, drawPause } from "./ui";
@@ -35,12 +35,12 @@ export class Game {
   clicked = false;
   cursor = "default";
   keys = new Set<string>();
-  settings = { music: 0.5, sfx: 0.7, quality: 2, rumble: true };
+  settings = { music: 0.5, sfx: 0.7, quality: 2, rumble: true, fast: false, calm: false };
   mouseL = false;
   rerollFail = 0;
   best = { floor: 0, time: 0, kills: 0 };
   seenIntro = false;
-  inv: Save = { bank: 0, swords: ["wood"], sword: "wood", perks: {} };
+  inv: Save = { bank: 0, swords: ["wood"], sword: "wood", perks: {}, buys: [] };
   menu: "main" | "start" = "main";
   settingsFrom: "title" | "pause" = "title";
   run: RunInfo | null = null;
@@ -52,6 +52,7 @@ export class Game {
   invTab = 0;
   marketT = 0;
   shopMsg = { text: "", t: 0, ok: true };
+  gadgetMsg = { id: "", text: "", t: 0, ok: true };
   codeOpen = false;
   codeText = "";
   codeMsg = { text: "", t: 0, ok: false };
@@ -87,6 +88,7 @@ export class Game {
       this.seenIntro = !!s.seenIntro;
       if (!this.inv.swords.includes("wood")) this.inv.swords.unshift("wood");
       if (!this.inv.swords.includes(this.inv.sword)) this.inv.sword = "wood";
+      this.inv.buys = Array.isArray(this.inv.buys) ? this.inv.buys.filter((id) => !!gadgetById(id)) : [];
     } catch { /* ignore broken save */ }
     this.run = this.peekRun();
     this.snd.musVol = this.settings.music;
@@ -531,6 +533,34 @@ export class Game {
     if (this.settings.rumble) this.rumble(0.6, 200);
   }
 
+  owns(id: string) { return this.inv.buys.includes(id); }
+
+  gadgetOn(id: GadgetId) { return this.settings[id] && this.owns(id); }
+
+  buyGadget(id: GadgetId) {
+    const gd = gadgetById(id);
+    if (!gd || this.owns(id)) return;
+    if (this.inv.bank < gd.price) {
+      this.snd.play("click");
+      this.gadgetMsg = { id, text: `캐시가 ${(gd.price - this.inv.bank).toLocaleString("ko-KR")} 모자라요`, t: 2.8, ok: false };
+      return;
+    }
+    this.inv.bank -= gd.price;
+    this.inv.buys.push(id);
+    this.settings[id] = true;
+    this.save();
+    this.snd.play("card");
+    this.gadgetMsg = { id, text: "샀어요! 바로 켜졌어요", t: 2.8, ok: true };
+  }
+
+  toggleGadget(id: GadgetId) {
+    if (!this.owns(id)) return;
+    this.settings[id] = !this.settings[id];
+    this.gadgetMsg.t = 0;
+    this.save();
+    this.snd.play("click");
+  }
+
   toggleMute() {
     this.snd.muted = !this.snd.muted;
     this.snd.apply();
@@ -581,6 +611,13 @@ export class Game {
     if (c === "KeyV") {
       this.toggleRumble();
       this.world.say(this.settings.rumble ? "진동 켬" : "진동 끔", C.cyan);
+      return;
+    }
+    if (c === "KeyT" && this.scene === "play") {
+      if (this.owns("fast")) {
+        this.toggleGadget("fast");
+        this.world.say(this.settings.fast ? `${FAST_MUL}배속 켬` : `${FAST_MUL}배속 끔`, C.cyan);
+      } else this.world.say(`${FAST_MUL}배속은 설정에서 캐시로 살 수 있어요`, C.cyan);
       return;
     }
     const ok = c === "Enter" || c === "Space";
@@ -737,6 +774,7 @@ export class Game {
     this.ufx.update(dt);
     if (this.lockT > 0) { this.lockT -= dt; this.clicked = false; }
     if (this.shopMsg.t > 0) this.shopMsg.t -= dt;
+    if (this.gadgetMsg.t > 0) this.gadgetMsg.t -= dt;
     if (this.codeMsg.t > 0) this.codeMsg.t -= dt;
     if (this.fullMsg.t > 0) this.fullMsg.t -= dt;
     const sc = this.scene;
@@ -752,7 +790,7 @@ export class Game {
       if (pad.aim) { w.input.aim = true; w.input.ax = pad.ax; w.input.ay = pad.ay; }
       else if (this.mx >= 0) { w.input.aim = true; w.input.ax = w.cam.x + this.mx - W / 2; w.input.ay = w.cam.y + this.my - H / 2; }
       else w.input.aim = false;
-      w.update(dt * (w.slowT > 0 ? 0.45 : 1));
+      w.update(dt * (w.slowT > 0 ? 0.45 : 1), this.gadgetOn("fast") ? FAST_MUL : 1);
       this.snd.intensity = w.time < 60 ? 0 : w.time < 240 ? 1 : 2;
       if (w.state === "play" && w.pending > 0) { w.wantMarket = false; this.beginBless(); }
       else if (w.wantMarket) { w.wantMarket = false; if (w.state === "play" && !w.cine) this.openMarket(); }
@@ -793,7 +831,7 @@ export class Game {
     else if (cur === "story") drawStory(this, g, this.t);
     else {
       const calm = cur === "pause" || cur === "levelup" || cur === "bless" || cur === "settings" || cur === "inv" || cur === "clear";
-      const shake = calm ? { x: 0, y: 0 } : this.fx.shakeOffset();
+      const shake = calm || this.gadgetOn("calm") ? { x: 0, y: 0 } : this.fx.shakeOffset();
       this.renderer.draw(g, w, shake, this.t);
       this.renderer.postProcess(g, this.canvas, w, this.t);
       if (cur === "play") {

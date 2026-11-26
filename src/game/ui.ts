@@ -2,7 +2,7 @@ import { MATS, MAT_IDS, MAT_MAX, itemIcon, matIcon, shieldById } from "./craft";
 import { cardById, cardDesc, isFinale, type Card } from "./data";
 import { FONT } from "./fx";
 import type { Game } from "./index";
-import { swordById, type Sword } from "./shop";
+import { FAST_MUL, swordById, type Sword } from "./shop";
 import { C, H, HERO_H, TAU, W, drawGlow, fmtTime, glow, mk } from "./util";
 import { MAX_FLOOR, PARRY_CD, WIN_TIME, type Cine } from "./world";
 
@@ -204,6 +204,21 @@ export function drawHud(G: Game, g: G, overlay = false) {
   outlined(g, `Lv.${h.lvl}`, 18, 38, 24, "#fff", "left");
   outlined(g, fmtTime(Math.min(w.time, WIN_TIME)), W / 2, 40, 38, "#fff");
   outlined(g, `${w.floor}층`, W / 2 - 74, 40, 26, "#ffe27a", "right");
+  if (G.gadgetOn("fast")) {
+    g.lineJoin = "round";
+    g.lineWidth = 4;
+    for (let i = 0; i < 2; i++) {
+      const bx = W / 2 + 76 + i * 13;
+      g.beginPath();
+      g.moveTo(bx, 31); g.lineTo(bx + 11, 40); g.lineTo(bx, 49);
+      g.closePath();
+      g.strokeStyle = "rgba(8,4,28,.92)";
+      g.stroke();
+      g.fillStyle = "#9fe8ff";
+      g.fill();
+    }
+    outlined(g, `${FAST_MUL}배속`, W / 2 + 108, 40, 22, "#9fe8ff", "left");
+  }
   outlined(g, `처치 ${h.kills}`, W - 18, 38, 22, "#ffe27a", "right");
   g.fillStyle = "#c98a0a";
   g.beginPath();

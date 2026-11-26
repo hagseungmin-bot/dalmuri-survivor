@@ -1049,7 +1049,6 @@ export class World {
     const b = this.bag;
     this.potionCd = Math.max(0, this.potionCd - dt);
     this.bombCd = Math.max(0, this.bombCd - dt);
-    this.hintT = Math.max(0, this.hintT - dt);
 
     this.shroomT -= dt;
     if (this.shroomT <= 0) {
@@ -1388,7 +1387,8 @@ export class World {
     }
   }
 
-  update(dt: number) {
+  // speed 가 2 이상이면 같은 프레임에 전투를 여러 번 돌려요. 안내 글·층 안내·컷신은 원래 속도 그대로예요.
+  update(dt: number, speed = 1) {
     const f = this.fx;
     if (this.banner.t > 0) this.banner.t -= dt;
     if (this.floorIntro > 0) this.floorIntro -= dt;
@@ -1406,6 +1406,16 @@ export class World {
       f.update(dt * 0.15);
       return;
     }
+    this.hintT = Math.max(0, this.hintT - dt);
+    const n = this.floorIntro > 0 ? 1 : Math.max(1, Math.floor(speed));
+    for (let i = 0; i < n; i++) {
+      this.step(dt);
+      if (this.state !== "play" || this.cine || this.hitstop > 0 || this.pending > 0 || this.wantMarket) break;
+    }
+  }
+
+  private step(dt: number) {
+    const f = this.fx;
     if (this.slowT > 0) this.slowT -= dt;
     this.time += dt;
     for (let i = this.swordDue.length - 1; i >= 0; i--) {

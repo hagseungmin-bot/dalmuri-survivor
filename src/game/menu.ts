@@ -1,6 +1,6 @@
 import type { Game } from "./index";
-import { swordById } from "./shop";
-import { bankChip } from "./market";
+import { FAST_MUL, GADGETS, swordById, type GadgetId } from "./shop";
+import { bankChip, coinIcon } from "./market";
 import { TP, btn, drawHeroPortrait, outlined, panel, titleArt, txt } from "./ui";
 import { C, H, W, drawGlow, fmtTime } from "./util";
 
@@ -81,6 +81,38 @@ function toggle(G: Game, g: G, x: number, y: number, label: string, on: boolean,
   txt(g, hint, x + 280, y + 1, 15, warn ? "#ffb0b8" : "#9a92d8", "left", 600);
 }
 
+// 캐시로 한 번 사면 켜고 끌 수 있는 기능 한 칸이에요.
+function gadgetCell(G: Game, g: G, x: number, id: GadgetId) {
+  const gd = GADGETS.find((a) => a.id === id)!;
+  const owned = G.owns(id);
+  const on = G.gadgetOn(id);
+  txt(g, gd.name, x, 652, 20, "#fff", "left", 900);
+  if (owned) {
+    const nw = g.measureText(gd.name).width;
+    txt(g, "산 기능", x + nw + 10, 653, 14, "#9fffc4", "left", 800);
+  }
+  const m = G.gadgetMsg;
+  if (m.id === id && m.t > 0) txt(g, m.text, x, 684, 15, m.ok ? "#9fffc4" : "#ffb0b8", "left", 800);
+  else txt(g, gd.desc, x, 684, 14, "#9a92d8", "left", 600);
+  const bx = x + 268, by = 646;
+  if (owned) btn(G, g, bx, by, 132, 44, on ? "켜짐" : "꺼짐", () => G.toggleGadget(id), on, 19);
+  else btn(G, g, bx, by, 132, 44, `구매 ${gd.price.toLocaleString("ko-KR")}`, () => G.buyGadget(id), G.inv.bank >= gd.price, 18);
+}
+
+function gadgetStrip(G: Game, g: G) {
+  panel(g, 60, 626, 1160, 84, C.gold, 0.8);
+  txt(g, "캐시로 사는 기능", 88, 652, 19, "#ffe27a", "left", 900);
+  txt(g, "보유 캐시", 88, 684, 15, "#b9b0ff", "left", 700);
+  const lw = g.measureText("보유 캐시").width;
+  coinIcon(g, 88 + lw + 16, 684, 9);
+  txt(g, G.inv.bank.toLocaleString("ko-KR"), 88 + lw + 32, 685, 20, "#ffe27a", "left", 900);
+  g.fillStyle = "rgba(255,255,255,.12)";
+  g.fillRect(318, 644, 1, 48);
+  g.fillRect(764, 644, 1, 48);
+  gadgetCell(G, g, 344, "fast");
+  gadgetCell(G, g, 788, "calm");
+}
+
 function codeModal(G: Game, g: G) {
   g.fillStyle = "rgba(4,2,20,.8)";
   g.fillRect(0, 0, W, H);
@@ -154,6 +186,7 @@ export function drawSettings(G: Game, g: G, t: number) {
     ["가방 · 제작", "I"],
     ["일시정지", "Esc"],
     ["전체화면 · 소리 · 진동", "F · M · V"],
+    [`${FAST_MUL}배속 켜고 끄기 (산 뒤)`, "T"],
     ["패드", "X 베기 · B 패링 · Y 채집"],
   ];
   keys.forEach(([a, b], i) => {
@@ -164,7 +197,8 @@ export function drawSettings(G: Game, g: G, t: number) {
   g.fillRect(760, 540, 430, 1);
   txt(g, "패링에 성공할 때마다 방패가 닳아요", 760, 568, 16, "#ffe27a", "left", 700);
   txt(g, "부서지면 재료로 새로 만들어요", 760, 596, 16, "#d8d2ff", "left", 600);
-  txt(g, G.settingsFrom === "pause" ? "닫으면 일시정지 화면으로 돌아가요" : "닫으면 타이틀로 돌아가요", 1220, 690, 15, "#9a92d8", "right", 600);
+  gadgetStrip(G, g);
+  txt(g, G.settingsFrom === "pause" ? "닫으면 일시정지 화면으로 돌아가요" : "닫으면 타이틀로 돌아가요", W - 240, 62, 15, "#9a92d8", "right", 600);
   G.mx = mx;
   G.my = my;
   if (G.codeOpen) codeModal(G, g);

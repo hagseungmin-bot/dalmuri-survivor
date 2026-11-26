@@ -64,7 +64,18 @@ export interface Save {
   swords: string[];
   sword: string;
   perks: Record<string, number>;
+  buys: string[];
 }
+
+// 설정에서 캐시로 한 번 사 두면, 설정(또는 단축키)에서 켜고 끌 수 있는 편의 기능이에요.
+export const FAST_MUL = 3;
+export type GadgetId = "fast" | "calm";
+export interface Gadget { id: GadgetId; name: string; price: number; desc: string }
+export const GADGETS: Gadget[] = [
+  { id: "fast", name: `시간 ${FAST_MUL}배속`, price: 800, desc: `게임 전체가 ${FAST_MUL}배 빠르게 흘러요` },
+  { id: "calm", name: "화면 진동 없애기", price: 200, desc: "맞거나 터져도 화면이 안 흔들려요" },
+];
+export const gadgetById = (id: string) => GADGETS.find((x) => x.id === id);
 
 const r1 = (n: number) => String(Math.round(n * 100) / 100);
 
