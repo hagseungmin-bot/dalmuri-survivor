@@ -1,6 +1,6 @@
 import { loadHero } from "./art";
 import { Sound } from "./audio";
-import { RECIPES, applyCraft, craftCheck, makeOffers } from "./craft";
+import { RECIPES, applyCraft, applySupply, craftCheck, makeOffers, supplyById, supplyCheck } from "./craft";
 import { Fx } from "./fx";
 import { Renderer } from "./render";
 import { drawSettings, drawTitle } from "./menu";
@@ -389,8 +389,8 @@ export class Game {
 
   private syncVendors() {
     const w = this.world;
-    w.canWitch = PERKS.some((p) => (this.inv.perks[p.id] || 0) < p.max);
-    w.canSmith = SWORDS.some((x) => x.price > 0 && !this.inv.swords.includes(x.id));
+    w.canWitch = true;
+    w.canSmith = true;
   }
 
   openMarket() {
@@ -439,7 +439,13 @@ export class Game {
       return;
     }
     let msg: string;
-    if (o.kind === "sword") {
+    if (o.kind === "supply") {
+      const sp = supplyById(o.id);
+      if (!sp) { o.bought = true; return; }
+      const why = supplyCheck(w.bag, sp);
+      if (why) { this.snd.play("click"); this.shopSay(why, false); return; }
+      msg = applySupply(w.bag, sp);
+    } else if (o.kind === "sword") {
       const sw = swordById(o.id);
       if (!this.inv.swords.includes(sw.id)) this.inv.swords.push(sw.id);
       msg = `「${sw.name}」 구매 완료! 바로 들거나 가방(I)에서 고를 수 있어요`;

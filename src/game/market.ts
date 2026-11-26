@@ -1,5 +1,5 @@
 import { npcArt } from "./art_npc";
-import { ITEM_MAX, MATS, MAT_IDS, MAT_MAX, RECIPES, VENDOR_NAME, craftCheck, itemIcon, matIcon, shieldById, shieldIcon, type Offer, type Recipe, type VendorKind } from "./craft";
+import { ITEM_MAX, MATS, MAT_IDS, MAT_MAX, RECIPES, VENDOR_NAME, craftCheck, itemIcon, matIcon, shieldById, shieldIcon, supplyById, type Offer, type Recipe, type VendorKind } from "./craft";
 import { CARDS } from "./data";
 import { FONT } from "./fx";
 import type { Game } from "./index";
@@ -285,7 +285,8 @@ function offerFront(G: Game, g: G, o: Offer, i: number, x: number, y: number, t:
   const w = CW, h = CH;
   const sw = o.kind === "sword" ? swordById(o.id) : null;
   const pk = o.kind === "perk" ? perkById(o.id) : undefined;
-  const rgb = sw ? sw.rgb : pk ? pk.rgb : C.violet;
+  const sp = o.kind === "supply" ? supplyById(o.id) : undefined;
+  const rgb = sw ? sw.rgb : pk ? pk.rgb : sp ? sp.rgb : C.violet;
   const bought = o.bought;
   const afford = G.inv.bank >= o.price;
   if (!bought && inside(G, x, y, w, h)) G.sel = i;
@@ -312,12 +313,13 @@ function offerFront(G: Game, g: G, o: Offer, i: number, x: number, y: number, t:
   g.globalCompositeOperation = "source-over";
   if (sw) swordIcon(g, sw, x + 72, y + 92, 104, t + i);
   else if (pk) icon(g, pk.id, x + 72, y + 92, 62, "255,255,255");
+  else if (sp) { if (sp.icon === "potion" || sp.icon === "bomb" || sp.icon === "repair") itemIcon(g, sp.icon, x + 72, y + 92, 70); else matIcon(g, sp.icon, x + 72, y + 92, 70, Math.sin(t * 2 + i) * 2); }
   txt(g, String(i + 1), x + 18, y + 26, 18, "rgba(255,255,255,.5)", "left", 900);
-  const name = sw ? sw.name : pk ? pk.name : "";
+  const name = sw ? sw.name : pk ? pk.name : sp ? sp.name : "";
   txt(g, name, x + 138, y + 40, 25, "#fff", "left", 900);
   const lv = o.lv ?? 0;
-  txt(g, sw ? `피해 ${sw.dmg} · 간격 ${sw.cd.toFixed(2)}초` : `Lv.${lv} → Lv.${lv + 1}`, x + 138, y + 68, 15, `rgb(${rgb})`, "left", 800);
-  const lines = wrap(g, sw ? sw.desc : pk ? pk.desc : "", w - 156, 14);
+  txt(g, sw ? `피해 ${sw.dmg} · 간격 ${sw.cd.toFixed(2)}초` : sp ? "이번 판에 바로 써요" : `Lv.${lv} → Lv.${lv + 1}`, x + 138, y + 68, 15, `rgb(${rgb})`, "left", 800);
+  const lines = wrap(g, sw ? sw.desc : pk ? pk.desc : sp ? sp.desc : "", w - 156, 14);
   lines.slice(0, 3).forEach((l, k) => txt(g, l, x + 138, y + 94 + k * 20, 14, "#d8d2ff", "left", 500));
   if (pk && pk.max > 1 && lines.length < 3) txt(g, `합계 ${PERK_EFFECT[pk.id](lv + 1)}`, x + 138, y + 94 + lines.length * 20, 14, "#9fe8ff", "left", 700);
   g.globalAlpha = 1;
@@ -338,7 +340,7 @@ function offerFront(G: Game, g: G, o: Offer, i: number, x: number, y: number, t:
         g.stroke();
         txt(g, "들고 있어요", x + w - 87, y + 214, 18, "#ffe27a", "center", 800);
       } else btn(G, g, x + w - 156, y + 190, 138, 46, "바로 들기", () => G.equip(sw.id), false, 19);
-    } else txt(g, `Lv.${lv + 1} 적용`, x + w - 24, y + 212, 20, "#9fe8ff", "right", 800);
+    } else txt(g, sp ? "가방에 넣었어요" : `Lv.${lv + 1} 적용`, x + w - 24, y + 212, 20, "#9fe8ff", "right", 800);
   } else {
     const base = `정가 ${o.base.toLocaleString("ko-KR")}`;
     txt(g, base, x + 24, y + 192, 15, "#8f87c8", "left", 700);
@@ -382,7 +384,7 @@ export function drawMarket(G: Game, g: G, t: number) {
   if (!v) { G.closeMarket(); return; }
   face(g, v.kind, 96, 66, 44);
   outlined(g, `${VENDOR_NAME[v.kind]}의 야시장`, 164, 50, 40, "#fff", "left");
-  txt(g, GREET[v.kind], 164, 94, 16, "#c9c2ff", "left", 600);
+  txt(g, v.offers[0]?.kind === "supply" ? "팔 힘은 다 갖추셨네요. 이번 판에 쓸 보급품을 가져왔어요." : GREET[v.kind], 164, 94, 16, "#c9c2ff", "left", 600);
   bankChip(g, W - 200, 62, G.inv.bank);
   btn(G, g, W - 180, 36, 120, 52, "나가기", () => G.closeMarket(), false, 20);
   const n = v.offers.length;

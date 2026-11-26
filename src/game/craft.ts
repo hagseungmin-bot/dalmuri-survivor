@@ -116,7 +116,7 @@ export function applyCraft(b: Bag, r: Recipe): string {
 
 export type VendorKind = "witch" | "smith";
 export const VENDOR_NAME: Record<VendorKind, string> = { witch: "마녀", smith: "대장장이" };
-export interface Offer { kind: "sword" | "perk"; id: string; disc: number; base: number; price: number; bought: boolean; lv?: number }
+export interface Offer { kind: "sword" | "perk" | "supply"; id: string; disc: number; base: number; price: number; bought: boolean; lv?: number }
 
 const shuffle = <T,>(a: T[]) => {
   const b = [...a];
@@ -132,6 +132,48 @@ const pickDisc = () => {
   return r < 0.3 ? 0.1 : r < 0.6 ? 0.2 : r < 0.8 ? 0.3 : r < 0.92 ? 0.4 : 0.5;
 };
 
+// 칼·패시브를 다 모았을 때 상인이 대신 파는 보급품이에요(이번 판에서 바로 쓰는 물건).
+export interface Supply { id: string; name: string; desc: string; base: number; rgb: string; icon: "potion" | "bomb" | "repair" | MatId; potion?: number; bomb?: number; repair?: number; mats?: Partial<Mats> }
+const SUPPLIES: Supply[] = [
+  { id: "s_potion1", name: "회복약 1개", desc: "체력을 35% 회복해요", base: 40, rgb: C.red, icon: "potion", potion: 1 },
+  { id: "s_potion3", name: "회복약 3개", desc: "한꺼번에 사면 더 싸요", base: 105, rgb: C.red, icon: "potion", potion: 3 },
+  { id: "s_bomb1", name: "달빛 폭탄 1개", desc: "범위 폭발로 몬스터를 둔하게 해요", base: 55, rgb: C.violet, icon: "bomb", bomb: 1 },
+  { id: "s_bomb3", name: "달빛 폭탄 3개", desc: "한꺼번에 사면 더 싸요", base: 145, rgb: C.violet, icon: "bomb", bomb: 3 },
+  { id: "s_set", name: "보급 세트", desc: "회복약 2개와 폭탄 1개", base: 120, rgb: C.gold, icon: "potion", potion: 2, bomb: 1 },
+  { id: "s_repair1", name: "방패 수리", desc: `내구도 +${REPAIR_AMOUNT} · 든 방패를 고쳐요`, base: 35, rgb: C.gold, icon: "repair", repair: 1 },
+  { id: "s_repair2", name: "방패 정비", desc: `내구도 +${REPAIR_AMOUNT * 2} · 든 방패를 크게 고쳐요`, base: 65, rgb: C.gold, icon: "repair", repair: 2 },
+  { id: "s_herb", name: "약초 꾸러미", desc: "약초 6개", base: 50, rgb: C.green, icon: "herb", mats: { herb: 6 } },
+  { id: "s_dust", name: "달빛 가루 꾸러미", desc: "달빛 가루 4개", base: 70, rgb: C.violet, icon: "dust", mats: { dust: 4 } },
+  { id: "s_scrap", name: "쇠조각 꾸러미", desc: "쇠조각 6개", base: 50, rgb: "190,205,225", icon: "scrap", mats: { scrap: 6 } },
+  { id: "s_cloth", name: "천 조각 꾸러미", desc: "천 조각 4개", base: 40, rgb: "255,170,215", icon: "cloth", mats: { cloth: 4 } },
+];
+const SUPPLY_OF: Record<VendorKind, string[]> = {
+  witch: ["s_potion1", "s_potion3", "s_bomb1", "s_set", "s_herb", "s_dust"],
+  smith: ["s_repair1", "s_repair2", "s_scrap", "s_cloth", "s_bomb3", "s_potion3"],
+};
+export const supplyById = (id: string) => SUPPLIES.find((x) => x.id === id);
+
+export function supplyCheck(b: Bag, s: Supply): string {
+  const cur = shieldById(b.shield);
+  if (s.repair && b.dur >= cur.max) return "방패가 멀쩡해요";
+  if (s.potion && !s.bomb && b.potion >= ITEM_MAX) return `회복약은 ${ITEM_MAX}개까지 들 수 있어요`;
+  if (s.bomb && !s.potion && b.bomb >= ITEM_MAX) return `폭탄은 ${ITEM_MAX}개까지 들 수 있어요`;
+  if (s.potion && s.bomb && b.potion >= ITEM_MAX && b.bomb >= ITEM_MAX) return "회복약과 폭탄이 가득해요";
+  if (s.mats && MAT_IDS.every((m) => !s.mats![m] || b.mats[m] >= MAT_MAX)) return `재료는 ${MAT_MAX}개까지 들 수 있어요`;
+  return "";
+}
+
+export function applySupply(b: Bag, s: Supply): string {
+  if (s.potion) b.potion = Math.min(ITEM_MAX, b.potion + s.potion);
+  if (s.bomb) b.bomb = Math.min(ITEM_MAX, b.bomb + s.bomb);
+  if (s.repair) {
+    const cur = shieldById(b.shield);
+    b.dur = Math.min(cur.max, b.dur + REPAIR_AMOUNT * s.repair);
+  }
+  if (s.mats) for (const m of MAT_IDS) if (s.mats[m]) b.mats[m] = Math.min(MAT_MAX, b.mats[m] + s.mats[m]!);
+  return `「${s.name}」 구매 완료!`;
+}
+
 export function makeOffers(kind: VendorKind, owned: string[], perks: Record<string, number>): Offer[] {
   const out: Offer[] = [];
   const add = (k: Offer["kind"], id: string, base: number, lv?: number) => {
@@ -140,6 +182,7 @@ export function makeOffers(kind: VendorKind, owned: string[], perks: Record<stri
   };
   if (kind === "smith") for (const s of shuffle(SWORDS.filter((x) => x.price > 0 && !owned.includes(x.id))).slice(0, 6)) add("sword", s.id, s.price);
   else for (const p of shuffle(PERKS.filter((x) => (perks[x.id] || 0) < x.max)).slice(0, 6)) add("perk", p.id, perkCost(p, perks[p.id] || 0), perks[p.id] || 0);
+  if (!out.length) for (const id of SUPPLY_OF[kind]) add("supply", id, supplyById(id)!.base);
   return out;
 }
 
