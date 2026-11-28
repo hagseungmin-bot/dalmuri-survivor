@@ -204,7 +204,7 @@ export function drawHud(G: Game, g: G, overlay = false) {
   outlined(g, `Lv.${h.lvl}`, 18, 38, 24, "#fff", "left");
   outlined(g, fmtTime(Math.min(w.time, WIN_TIME)), W / 2, 40, 38, "#fff");
   outlined(g, `${w.floor}층`, W / 2 - 74, 40, 26, "#ffe27a", "right");
-  if (G.gadgetOn("fast")) {
+  if (G.gadgetOn("fast") && !G.mp) {
     g.lineJoin = "round";
     g.lineWidth = 4;
     for (let i = 0; i < 2; i++) {

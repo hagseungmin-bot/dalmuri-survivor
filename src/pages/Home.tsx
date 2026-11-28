@@ -23,7 +23,7 @@ export default function Home() {
         {touchOnly ? (
           <span>이 게임은 PC 키보드로 즐겨요. PC에서 열어 주세요.</span>
         ) : (
-          <span>Esc 로 일시정지 · 설정</span>
+          <span>Esc 로 메뉴</span>
         )}
       </div>
     </main>

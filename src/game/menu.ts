@@ -1,12 +1,13 @@
 import type { Game } from "./index";
 import { FAST_MUL, GADGETS, swordById, type GadgetId } from "./shop";
 import { bankChip, coinIcon } from "./market";
+import { GAME_VER } from "./net";
 import { TP, btn, drawHeroPortrait, outlined, panel, titleArt, txt } from "./ui";
 import { C, H, W, drawGlow, fmtTime } from "./util";
 
 type G = CanvasRenderingContext2D;
 
-function backdrop(G: Game, g: G, t: number, dim = 0.35) {
+export function backdrop(G: Game, g: G, t: number, dim = 0.35) {
   const w = G.world;
   w.cam.x = t * 40;
   w.cam.y = Math.sin(t * 0.2) * 60;
@@ -37,11 +38,11 @@ export function drawTitle(G: Game, g: G, t: number) {
   bankChip(g, W - 40, 56, G.inv.bank);
 
   if (G.menu === "main") {
-    btn(G, g, x, 428, 420, 74, "게임 시작", () => G.openStart(), true, 30);
-    btn(G, g, x, 518, 420, 58, "설정", () => G.openSettings("title"), false, 22);
-    if (G.best.floor > 0) txt(g, `최고 기록  ${G.best.floor}층 · ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치`, x, 622, 17, "#ffe27a", "left", 700);
-    txt(g, "재료를 작업대에 올려 조합하고, 무기·마법 상인에게 캐시로 사요", x, 654, 15, "#c9c2ff", "left", 600);
-    txt(g, "Enter 또는 Space 로도 시작해요", x, 686, 15, "#9a92d8", "left", 600);
+    btn(G, g, x, 422, 420, 72, "스토리 모드", () => G.openStart(), true, 30, { sub: "혼자서 탑 10층에 도전해요" });
+    btn(G, g, x, 506, 420, 62, "멀티플레이", () => G.openMulti(), false, 25, { sub: "방 코드로 친구와 함께 · 최대 4명" });
+    btn(G, g, x, 580, 420, 50, "설정", () => G.openSettings("title"), false, 21);
+    if (G.best.floor > 0) txt(g, `스토리 최고 기록  ${G.best.floor}층 · ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치`, x, 660, 16, "#ffe27a", "left", 700);
+    txt(g, "Enter 또는 Space 로 스토리 모드를 시작해요", x, 690, 15, "#9a92d8", "left", 600);
   } else {
     const run = G.run;
     const info = run ? `${run.floor}층 · ${fmtTime(run.time)} 지점 · Lv.${run.lvl} · ${swordById(run.sword).name}` : "저장된 판이 없어요";
@@ -55,6 +56,7 @@ export function drawTitle(G: Game, g: G, t: number) {
     txt(g, run ? "Enter 이어서 하기  ·  N 다시 하기  ·  Esc 뒤로" : "Enter 새로 시작  ·  Esc 뒤로", x, 686, 15, "#9a92d8", "left", 600);
   }
   if (G.notice.t > 0) txt(g, G.notice.text, x, 660, 17, "#ffb0b8", "left", 800);
+  txt(g, `v${GAME_VER}`, W - 24, H - 18, 14, "#8f88c8", "right", 700);
   if (G.loading) txt(g, "불러오는 중…", W / 2, H / 2, 30, "#fff", "center");
 }
 

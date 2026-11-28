@@ -4,7 +4,7 @@ import type { World } from "./world";
 const cell = (cx: number, cy: number) => ((cx * 92837111) ^ (cy * 689287499)) & 4095;
 
 export function updateEnemies(w: World, dt: number) {
-  const h = w.hero;
+  const hs = w.heroes();
   for (const b of w.used) b.length = 0;
   w.used.length = 0;
   for (const e of w.enemies) {
@@ -28,6 +28,14 @@ export function updateEnemies(w: World, dt: number) {
       e.kx -= e.kx * kf;
       e.ky -= e.ky * kf;
       continue;
+    }
+    let h = hs[0];
+    if (hs.length > 1) {
+      let best = Infinity;
+      for (const o of hs) {
+        const q = (o.x - e.x) * (o.x - e.x) + (o.y - e.y) * (o.y - e.y);
+        if (q < best) { best = q; h = o; }
+      }
     }
     const dx = h.x - e.x;
     const dy = h.y - e.y;
@@ -59,7 +67,7 @@ export function updateEnemies(w: World, dt: number) {
         e.cd -= dt;
         if (e.cd <= 0) {
           e.cd = 4.2;
-          w.strikes.push({ x: h.x, y: h.y + 30, t: 0, delay: 1, r: 150, dmg: e.dmg * 1.05, kind: "slam", hit: false });
+          w.strike({ x: h.x, y: h.y + 30, t: 0, delay: 1, r: 150, dmg: e.dmg * 1.05, kind: "slam", hit: false });
         }
         break;
       }
@@ -88,8 +96,8 @@ export function updateEnemies(w: World, dt: number) {
           } else {
             e.cd = 1.7;
             const lead = 0.5;
-            w.strikes.push({ x: h.x + h.vx * lead, y: h.y + 30 + h.vy * lead, t: 0, delay: 1.1, r: 118, dmg: e.dmg * 1.1, kind: "slam", hit: false, rgb: C.pink, spawn: 2 });
-            w.strikes.push({ x: h.x, y: h.y + 30, t: 0, delay: 1.35, r: 118, dmg: e.dmg * 1.1, kind: "slam", hit: false, rgb: C.pink, spawn: 2 });
+            w.strike({ x: h.x + h.vx * lead, y: h.y + 30 + h.vy * lead, t: 0, delay: 1.1, r: 118, dmg: e.dmg * 1.1, kind: "slam", hit: false, rgb: C.pink, spawn: 2 });
+            w.strike({ x: h.x, y: h.y + 30, t: 0, delay: 1.35, r: 118, dmg: e.dmg * 1.1, kind: "slam", hit: false, rgb: C.pink, spawn: 2 });
           }
         }
         break;

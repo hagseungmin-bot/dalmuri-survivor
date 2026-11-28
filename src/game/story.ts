@@ -7,7 +7,7 @@ import { C, H, W, clamp, drawGlow, hash2, lerp } from "./util";
 type G = CanvasRenderingContext2D;
 
 export type StoryKind = "intro" | "ending";
-export interface StoryState { kind: StoryKind; i: number; t: number; after: "run" | "settings" | "win" }
+export interface StoryState { kind: StoryKind; i: number; t: number; after: "run" | "settings" | "win" | "mpend" }
 type Art = "moon" | "tower" | "hero" | "spirit" | "top" | "wish";
 interface Slide { lines: string[]; art: Art }
 
@@ -290,6 +290,15 @@ export function drawClear(G: Game, g: G, t: number) {
   txt(g, `모은 금화 ${c.cash}  ·  생존 ${c.time}  ·  ${c.floor}층 보너스 ${c.bonus}`, cx - 230, 398, 16, "#d8d2ff", "left", 600);
   txt(g, "무기 상인에게 칼을, 마법 상인에게 패시브를 살 때 써요", cx - 230, 426, 15, "#9a92d8", "left", 600);
   txt(g, `다음은 ${c.next}층  ·  몬스터가 더 강해져요 (체력 +25%)`, cx, 468, 17, "#ffb0b8", "center", 800);
+  const mp = G.mp;
+  if (mp) {
+    const r = mp.readyInfo();
+    btn(G, g, cx - 270, 530, 330, 66, r.me ? "기다리는 중…" : `${c.next}층 준비 (Enter)`, () => G.nextFloorGo(), !r.me, 25, { disabled: r.me });
+    btn(G, g, cx + 76, 530, 194, 66, "나가기", () => G.mpLeave(), false, 21);
+    txt(g, `준비 ${r.n}/${r.total}  ·  모두 준비하면 같이 올라가요`, cx, 622, 17, "#9fe8ff", "center", 800);
+    txt(g, mp.players.map((p) => `${mp.ready.has(p.slot) ? "✓" : "·"} ${p.name}`).join("   "), cx, 650, 15, "#c9c2ff", "center", 700);
+    return;
+  }
   btn(G, g, cx - 270, 530, 330, 66, `${c.next}층으로 (Enter)`, () => G.nextFloorGo(), true, 26);
   btn(G, g, cx + 76, 530, 194, 66, "타이틀로", () => G.toTitle(), false, 21);
   txt(g, "타이틀로 나가도 '이어서 하기'로 다음 층부터 이어 할 수 있어요", cx, 630, 15, "#9a92d8", "center", 600);

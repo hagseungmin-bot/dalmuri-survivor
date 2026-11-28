@@ -2,6 +2,8 @@ export const W = 1280;
 export const H = 720;
 export const TAU = Math.PI * 2;
 export const HERO_H = 144;
+// 같이 하는 사람마다 정해진 색이에요(방 자리 번호 순서).
+export const ALLY_RGB = ["110,225,255", "255,205,90", "255,130,200", "150,240,160"];
 
 export const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
 export const randi = (a: number, b: number) => Math.floor(rand(a, b + 1));

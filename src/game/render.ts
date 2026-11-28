@@ -4,7 +4,7 @@ import { drawNpc } from "./art_npc";
 import { MATS, VENDOR_NAME, matIcon } from "./craft";
 import { ENEMIES } from "./data";
 import { outlined } from "./ui";
-import { C, H, HERO_H, TAU, W, drawGlow, glow, hash2, mk, orb, rand } from "./util";
+import { ALLY_RGB, C, H, HERO_H, TAU, W, drawGlow, glow, hash2, mk, orb, rand } from "./util";
 import { bombPos, type Enemy, type World } from "./world";
 
 const CHUNK = 560;
@@ -223,6 +223,7 @@ export class Renderer {
     }
     while (oi < others.length) drawOther(others[oi++]);
     this.drawPlayer(g, w, t);
+    if (w.allies.length) this.drawAllies(g, w, t);
 
     g.globalCompositeOperation = "lighter";
     this.drawBlades(g, w, t);
@@ -265,6 +266,27 @@ export class Renderer {
       g.lineWidth = 12 * k + 3;
       g.beginPath();
       g.arc(h.x, h.y + 10, R, a0, a1);
+      g.stroke();
+      g.lineCap = "butt";
+    }
+    for (const ar of w.allyArcs) {
+      const p = ar.t / ar.max;
+      const k = 1 - p;
+      const a0 = ar.a - ar.half;
+      const a1 = a0 + ar.half * 2 * Math.min(1, p * 2.2 + 0.3);
+      const R = ar.R * (0.7 + 0.3 * p);
+      const ax = ar.ally.x, ay = ar.ally.y + 10;
+      g.fillStyle = `rgba(${ar.rgb},${0.14 * k})`;
+      g.beginPath();
+      g.moveTo(ax, ay);
+      g.arc(ax, ay, R, a0, a1);
+      g.closePath();
+      g.fill();
+      g.lineCap = "round";
+      g.strokeStyle = `rgba(${ar.rgb},${0.6 * k})`;
+      g.lineWidth = 34 * k + 6;
+      g.beginPath();
+      g.arc(ax, ay, R, a0, a1);
       g.stroke();
       g.lineCap = "butt";
     }
@@ -439,12 +461,29 @@ export class Renderer {
   drawPlayer(g: CanvasRenderingContext2D, w: World, t: number) {
     const h = w.hero;
     if (w.state === "dead" && w.endT > 0.1) return;
+    const mine = w.mp ? ALLY_RGB[w.meSlot % ALLY_RGB.length] : "";
+    if (mine) {
+      g.globalCompositeOperation = "lighter";
+      drawGlow(g, mine, h.x, h.y + 46, 80, w.down > 0 ? 0.15 : 0.3);
+      g.globalCompositeOperation = "source-over";
+      g.strokeStyle = `rgba(${mine},${w.down > 0 ? 0.4 : 0.85})`;
+      g.lineWidth = 3;
+      g.beginPath();
+      g.ellipse(h.x, h.y + 50, 34, 11, 0, 0, TAU);
+      g.stroke();
+      if (w.down > 0) {
+        this.drawHeroSprite(g, h.x, h.y + 62, h.face, 0.5, h.face * 1.25, 1, 0.9);
+        outlined(g, `${Math.ceil(w.down)}초`, h.x, h.y - 4, 24, `rgb(${mine})`, "center");
+        return;
+      }
+    }
     const moving = Math.hypot(h.vx, h.vy) > 30;
     const bob = Math.sin(h.anim) * (moving ? 3 : 2.2);
     const sy = 1 + Math.sin(h.anim) * (moving ? 0.018 : 0.012) + (h.dashT > 0 ? 0.04 : 0);
     const sx = 1 - (sy - 1) * 0.8 + (h.dashT > 0 ? 0.08 : 0);
     const blink = h.inv > 0 && h.dashT <= 0 ? (Math.floor(t * 18) % 2 ? 0.35 : 0.9) : 1;
     this.drawHeroSprite(g, h.x, h.y + 50 + bob, h.face, blink, (h.vx / 235) * 0.06, sx, sy);
+    if (mine) outlined(g, w.meName, h.x, h.y + 50 - HERO_H - 24, 18, `rgb(${mine})`, "center");
     if (h.parryT > 0) {
       const mk = w.bag.maker;
       const k = Math.min(1, h.parryT / w.parryDur);
@@ -467,6 +506,57 @@ export class Renderer {
       g.globalCompositeOperation = "lighter";
       drawGlow(g, C.cyan, h.x, h.y, 70, 0.25);
       g.globalCompositeOperation = "source-over";
+    }
+  }
+
+  // 같이 싸우는 사람들이에요. 발밑 색 고리와 이름표로 알아봐요.
+  drawAllies(g: CanvasRenderingContext2D, w: World, t: number) {
+    for (const a of w.allies) {
+      if (!a.seen) continue;
+      const rgb = ALLY_RGB[a.ci % ALLY_RGB.length];
+      const moving = Math.hypot(a.vx, a.vy) > 30;
+      const bob = Math.sin(a.anim) * (moving ? 3 : 2.2);
+      const down = a.down > 0;
+      g.globalCompositeOperation = "lighter";
+      drawGlow(g, rgb, a.x, a.y + 46, 80, down ? 0.15 : 0.3);
+      g.globalCompositeOperation = "source-over";
+      g.strokeStyle = `rgba(${rgb},${down ? 0.4 : 0.85})`;
+      g.lineWidth = 3;
+      g.beginPath();
+      g.ellipse(a.x, a.y + 50, 34, 11, 0, 0, TAU);
+      g.stroke();
+      if (down) {
+        this.drawHeroSprite(g, a.x, a.y + 62, a.face, 0.5, a.face * 1.25, 1, 0.9);
+        outlined(g, `${Math.ceil(a.down)}초`, a.x, a.y - 4, 24, `rgb(${rgb})`, "center");
+      } else {
+        const blink = a.inv && !a.dash ? (Math.floor(t * 18) % 2 ? 0.4 : 0.9) : 1;
+        this.drawHeroSprite(g, a.x, a.y + 50 + bob, a.face, blink, (a.vx / 235) * 0.06, 1, 1);
+      }
+      if (a.parry > 0) {
+        const R = a.maker ? 130 : 70;
+        g.globalCompositeOperation = "lighter";
+        drawGlow(g, a.maker ? C.gold : C.white, a.x, a.y + 10, a.maker ? 210 : 120, 0.55);
+        g.strokeStyle = `rgba(${a.maker ? C.gold : C.cyan},0.9)`;
+        g.lineWidth = 5;
+        g.beginPath();
+        g.arc(a.x, a.y + 10, R, 0, TAU);
+        g.stroke();
+        g.globalCompositeOperation = "source-over";
+      }
+      if (a.dash) {
+        g.globalCompositeOperation = "lighter";
+        drawGlow(g, C.cyan, a.x, a.y, 70, 0.25);
+        g.globalCompositeOperation = "source-over";
+      }
+      const top = a.y + 50 - HERO_H - 12;
+      outlined(g, a.name, a.x, top - 12, 18, `rgb(${rgb})`, "center");
+      if (!down) {
+        const hp = Math.max(0, Math.min(1, a.hp / Math.max(1, a.maxHp)));
+        g.fillStyle = "rgba(0,0,0,.65)";
+        g.fillRect(a.x - 30, top, 60, 7);
+        g.fillStyle = hp < 0.3 ? "#ff5a6a" : "#ff7aa8";
+        g.fillRect(a.x - 29, top + 1, 58 * hp, 5);
+      }
     }
   }
 

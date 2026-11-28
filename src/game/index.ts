@@ -1,19 +1,28 @@
 import { loadHero } from "./art";
 import { Sound } from "./audio";
 import { MAT_IDS, MAT_MAX, applyCraft, applySupply, benchTotal, benchView, cleanBag, emptyMats, makeOffers, shieldById, supplyById, supplyCheck, swordBroken, type MatId, type Mats, type Recipe } from "./craft";
+import { Field } from "./field";
 import { Fx } from "./fx";
+import { Multi, type MpResult } from "./mp";
+import { drawLobby, drawMpEnd, drawMpHud, drawMpMenu } from "./mpui";
+import { CODE_LEN, NetError, WHY_TEXT, cleanCode } from "./net";
 import { Renderer } from "./render";
 import { drawSettings, drawTitle } from "./menu";
 import { DEV_CASH, FAST_MUL, MAKER_SWORD, PERK_EFFECT, applyAllCode, gadgetById, perkById, swordById, type GadgetId, type Save } from "./shop";
 import { BLESS_TIME, STORY, drawBless, drawClear, drawFloorIntro, drawStory, slideReveal, type ClearInfo, type StoryKind, type StoryState } from "./story";
 import { BENCH_RES, drawInventory, drawMarket } from "./market";
 import { drawCine, drawEnd, drawHud, drawLevelUp, drawPause } from "./ui";
-import { C, H, W, clamp } from "./util";
+import { C, H, W, clamp, fmtTime } from "./util";
 import { FLOOR_INTRO, MAX_FLOOR, WIN_TIME, World, floorHpMul, isRunSave, type RunSave } from "./world";
 
-type Scene = "title" | "settings" | "market" | "inv" | "story" | "play" | "bless" | "levelup" | "pause" | "clear" | "over" | "win";
+type Scene = "title" | "settings" | "market" | "inv" | "story" | "play" | "bless" | "levelup" | "pause" | "clear" | "over" | "win" | "mpmenu" | "lobby" | "mpend";
 const SAVE = "dalmuri-save-v1";
 const RUN = "dalmuri-run-v1";
+const MPSAVE = "dalmuri-mp-v1";
+
+// 멀티플레이 기록은 스토리 저장과 따로, 이 PC에만 보관해요.
+interface MpSave { name: string; coop: number; coopWins: number; race: number; raceWins: number; duelWins: number; duelPlayed: number }
+const newMpSave = (): MpSave => ({ name: "", coop: 0, coopWins: 0, race: 0, raceWins: 0, duelWins: 0, duelPlayed: 0 });
 
 export interface RunInfo { time: number; lvl: number; sword: string; floor: number }
 
@@ -66,6 +75,17 @@ export class Game {
   blessBurst = false;
   lockT = 0;
   clear: ClearInfo | null = null;
+  mp: Multi | null = null;
+  mpBusy = false;
+  mpJoin = false;
+  mpMsg = { text: "", t: 0, ok: true };
+  mpResult: MpResult | null = null;
+  mpSave: MpSave = newMpSave();
+  mpCash = 0;
+  mpNew = false;
+  leaveAsk = false;
+  nameField: Field;
+  codeField: Field;
   gain = { cash: 0, time: 0, bonus: 0, total: 0 };
   armed = "";
   S = 1;
@@ -84,6 +104,9 @@ export class Game {
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.g = canvas.getContext("2d", { alpha: false })!;
+    const fieldHost = canvas.parentElement ?? document.body;
+    this.nameField = new Field(fieldHost, { maxLen: 8, label: "내 이름" }, () => void this.mpCreate());
+    this.codeField = new Field(fieldHost, { maxLen: CODE_LEN, upper: true, label: "방 코드", align: "center" }, () => void this.mpJoinNow());
     try {
       const s = JSON.parse(localStorage.getItem(SAVE) || "{}");
       Object.assign(this.settings, s.settings);
@@ -96,6 +119,7 @@ export class Game {
       this.inv.buys = Array.isArray(this.inv.buys) ? this.inv.buys.filter((id) => !!gadgetById(id)) : [];
     } catch { /* ignore broken save */ }
     this.run = this.peekRun();
+    try { this.mpSave = { ...newMpSave(), ...JSON.parse(localStorage.getItem(MPSAVE) || "{}") }; } catch { /* ignore broken save */ }
     this.snd.musVol = this.settings.music;
     this.snd.sfxVol = this.settings.sfx;
     this.fx.density = this.ufx.density = [0.4, 0.75, 1][this.settings.quality];
@@ -140,6 +164,9 @@ export class Game {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    this.mp?.leave();
+    this.nameField.remove();
+    this.codeField.remove();
     this.off.forEach((f) => f());
     this.snd.stopMusic();
   }
@@ -284,6 +311,7 @@ export class Game {
     if (this.loading) return;
     this.snd.init();
     const w = this.world;
+    w.endMulti();
     const floor = clamp(Math.round(Number(this.q.get("floor") || 1)) || 1, 1, MAX_FLOOR);
     w.sword = swordById(this.q.get("sword") || this.inv.sword);
     w.perks = { ...this.inv.perks };
@@ -307,6 +335,7 @@ export class Game {
     if (!s) { this.dropRun(); this.say("저장된 판을 불러오지 못했어요"); return; }
     this.snd.init();
     const w = this.world;
+    w.endMulti();
     w.perks = { ...this.inv.perks };
     try {
       w.restore(s);
@@ -602,6 +631,7 @@ export class Game {
     if (st.kind === "intro" && !this.seenIntro) { this.seenIntro = true; this.save(); }
     if (st.after === "run") this.startRun();
     else if (st.after === "settings") this.scene = "settings";
+    else if (st.after === "mpend") { this.scene = "mpend"; this.lockT = 0.6; }
     else { this.scene = "win"; this.lockT = 0.6; }
   }
 
@@ -616,6 +646,7 @@ export class Game {
 
   nextFloorGo() {
     if (this.lockT > 0 || !this.clear) return;
+    if (this.mp) { this.mp.pressNext(); return; }
     this.begin();
   }
 
@@ -659,6 +690,7 @@ export class Game {
   }
 
   toTitle() {
+    if (this.mp) { this.mp.leave(); this.mp = null; this.world.endMulti(); this.leaveAsk = false; this.mpResult = null; }
     this.saveRun();
     this.runActive = false;
     this.scene = "title";
@@ -672,7 +704,7 @@ export class Game {
   }
 
   pause() {
-    if (this.scene !== "play" || this.world.state !== "play") return;
+    if (this.mp || this.scene !== "play" || this.world.state !== "play") return;
     this.scene = "pause";
     this.armed = "";
     this.pauseSaved = this.saveRun();
@@ -692,6 +724,11 @@ export class Game {
   }
 
   private onKey(e: KeyboardEvent) {
+    const tg = e.target as HTMLElement | null;
+    if (tg && tg.tagName === "INPUT") {
+      if (e.code === "Escape") { tg.blur(); if (this.scene === "mpmenu") this.mpBack(); }
+      return;
+    }
     if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
     this.keys.add(e.code);
     if (this.codeOpen && this.scene === "settings") { this.codeKey(e); return; }
@@ -706,7 +743,8 @@ export class Game {
       return;
     }
     if (c === "KeyT" && this.scene === "play") {
-      if (this.owns("fast")) {
+      if (this.mp) this.world.say("함께 하는 판에서는 배속을 쓸 수 없어요", C.cyan);
+      else if (this.owns("fast")) {
         this.toggleGadget("fast");
         this.world.say(this.settings.fast ? `${FAST_MUL}배속 켬` : `${FAST_MUL}배속 끔`, C.cyan);
       } else this.world.say(`${FAST_MUL}배속은 설정에서 캐시로 살 수 있어요`, C.cyan);
@@ -721,6 +759,16 @@ export class Game {
         else if (c === "KeyN") this.newRun();
         break;
       case "settings": if (c === "Escape") this.closeSettings(); break;
+      case "mpmenu": if (c === "Escape") this.mpBack(); break;
+      case "lobby":
+        if (c === "Escape") this.mpLeave();
+        else if (c === "Enter" || c === "NumpadEnter") this.mp?.start();
+        break;
+      case "mpend":
+        if (this.lockT > 0) break;
+        if (c === "Enter") this.mpToLobby();
+        else if (c === "Escape") this.mpLeave();
+        break;
       case "market": {
         const n = this.world.vendor?.offers.length ?? 0;
         if (c === "Escape") this.closeMarket();
@@ -749,7 +797,8 @@ export class Game {
         break;
       case "play":
         if (this.world.cine) { if (ok || c === "Escape") this.skipCine(); break; }
-        if (c === "Escape" || c === "KeyP") this.pause();
+        if (c === "Escape" || c === "KeyP") { if (this.mp) { if (c === "Escape") this.leaveAsk = !this.leaveAsk; } else this.pause(); }
+        else if (this.leaveAsk) break;
         else if (c === "KeyQ" || c === "KeyK") this.world.input.parry = true;
         else if (c === "KeyE") this.world.input.gather = true;
         else if (c === "Digit1" || c === "Numpad1") this.world.input.potion = true;
@@ -773,7 +822,7 @@ export class Game {
       case "clear":
         if (this.lockT > 0) break;
         if (c === "Enter") this.nextFloorGo();
-        else if (c === "Escape") this.toTitle();
+        else if (c === "Escape" && !this.mp) this.toTitle();
         break;
       case "over":
       case "win":
@@ -781,6 +830,226 @@ export class Game {
         if (c === "Enter" || c === "KeyR") this.startRun();
         else if (c === "Escape") this.toTitle();
         break;
+    }
+  }
+
+  // ── 멀티플레이 ─────────────────────────────────────────
+
+  private saveMp() {
+    try { localStorage.setItem(MPSAVE, JSON.stringify(this.mpSave)); } catch { /* ignore */ }
+  }
+
+  mpNote(text: string, ok: boolean) { this.mpMsg = { text, t: 4, ok }; }
+
+  openMulti() {
+    this.scene = "mpmenu";
+    this.mpJoin = false;
+    this.mpBusy = false;
+    this.mpMsg.t = 0;
+    this.armed = "";
+    this.nameField.value = this.mpSave.name;
+    setTimeout(() => { if (this.scene === "mpmenu" && !this.mpJoin) this.nameField.focus(); }, 120);
+  }
+
+  mpBack() {
+    this.scene = "title";
+    this.menu = "main";
+    this.mpJoin = false;
+  }
+
+  mpOpenJoin() {
+    this.mpJoin = true;
+    this.mpMsg.t = 0;
+    setTimeout(() => this.codeField.focus(), 120);
+  }
+
+  private myName() {
+    const n = this.nameField.value.replace(/\s+/g, " ").trim().slice(0, 8) || "모험가";
+    this.nameField.value = n;
+    this.mpSave.name = n;
+    this.saveMp();
+    return n;
+  }
+
+  private enterLobby(m: Multi) {
+    this.mp = m;
+    this.mpResult = null;
+    this.mpJoin = false;
+    this.scene = "lobby";
+    this.mpMsg = { text: "", t: 0, ok: true };
+    this.snd.init();
+    this.snd.play("bell");
+  }
+
+  async mpCreate() {
+    if (this.mpBusy || this.scene !== "mpmenu") return;
+    const name = this.myName();
+    this.mpBusy = true;
+    this.mpMsg.t = 0;
+    const m = new Multi(this);
+    try {
+      await m.create(name);
+      if (this.scene !== "mpmenu") { m.leave(); return; }
+      this.enterLobby(m);
+    } catch (e) {
+      m.leave();
+      this.mpMsg = { text: WHY_TEXT[e instanceof NetError ? e.why : "service"], t: 9, ok: false };
+    } finally {
+      this.mpBusy = false;
+    }
+  }
+
+  async mpJoinNow() {
+    if (this.mpBusy || this.scene !== "mpmenu") return;
+    const code = cleanCode(this.codeField.value);
+    if (code.length < CODE_LEN) { this.mpMsg = { text: `방 코드는 ${CODE_LEN}글자예요. 친구에게 다시 물어봐 주세요`, t: 5, ok: false }; return; }
+    const name = this.myName();
+    this.mpBusy = true;
+    this.mpMsg.t = 0;
+    const m = new Multi(this);
+    try {
+      await m.join(code, name);
+      if (this.scene !== "mpmenu") { m.leave(); return; }
+      this.enterLobby(m);
+    } catch (e) {
+      m.leave();
+      this.mpMsg = { text: WHY_TEXT[e instanceof NetError ? e.why : "service"], t: 9, ok: false };
+    } finally {
+      this.mpBusy = false;
+    }
+  }
+
+  mpCopy() {
+    const code = this.mp?.code;
+    if (!code) return;
+    const done = () => this.mpNote("방 코드를 복사했어요. 친구에게 보내 주세요", true);
+    const fail = () => this.mpNote(`방 코드는 ${code} 예요. 친구에게 알려 주세요`, true);
+    try { navigator.clipboard.writeText(code).then(done, fail); } catch { fail(); }
+  }
+
+  // 멀티플레이에서 나와 입구 화면으로 돌아가요(연결은 부른 쪽에서 닫아요).
+  private leaveMulti() {
+    this.mp = null;
+    this.world.endMulti();
+    this.leaveAsk = false;
+    this.mpResult = null;
+    this.runActive = false;
+    this.clear = null;
+    this.story = null;
+    this.snd.stopMusic();
+    this.fx.clear();
+    this.scene = "mpmenu";
+    this.mpJoin = false;
+    this.mpBusy = false;
+    this.nameField.value = this.mpSave.name;
+  }
+
+  mpLeave() {
+    this.mp?.leave();
+    this.leaveMulti();
+    this.mpMsg.t = 0;
+  }
+
+  mpLost(text: string) {
+    this.leaveMulti();
+    this.mpMsg = { text, t: 12, ok: false };
+  }
+
+  mpToLobby() {
+    if (this.lockT > 0) return;
+    const m = this.mp;
+    if (!m) { this.scene = "mpmenu"; return; }
+    m.finished();
+    this.world.clearNet();
+    this.mpResult = null;
+    this.fx.clear();
+    this.scene = "lobby";
+  }
+
+  // 방장이 시작을 눌렀거나, 손님이 시작 소식을 받았을 때 불러요.
+  startMulti(m: Multi) {
+    if (this.loading) return;
+    this.snd.init();
+    const w = this.world;
+    this.mp = m;
+    this.leaveAsk = false;
+    this.mpResult = null;
+    this.mpCash = 0;
+    this.mpNew = false;
+    const floor = clamp(Math.round(Number(this.q.get("floor") || 1)) || 1, 1, MAX_FLOOR);
+    w.sword = swordById(this.inv.sword);
+    w.perks = { ...this.inv.perks };
+    w.makerShield = !!this.inv.dev && !!this.inv.mshield;
+    w.reset(Number(this.q.get("t") || 0), floor);
+    w.setupMulti(m.role, m.slot, m.players);
+    this.syncVendors();
+    if (this.inv.dev) this.fillMats();
+    if (this.q.has("god")) w.hero.maxHp = w.hero.hp = 99999;
+    this.codeOpen = false;
+    this.begin();
+    this.runActive = false;
+  }
+
+  // 모두가 '다음 층 준비'를 눌렀을 때 같이 올라가요.
+  mpNext() {
+    if (this.scene !== "clear" || !this.mp) return;
+    this.begin();
+    this.runActive = false;
+  }
+
+  private mpMark(floor: number, won: boolean) {
+    if (this.cheat) return;
+    const s = this.mpSave;
+    if (floor > s.coop) { s.coop = floor; this.mpNew = floor > 1; }
+    if (won) s.coopWins++;
+    this.saveMp();
+  }
+
+  private coopResult(won: boolean, time: number): MpResult {
+    const w = this.world;
+    const m = this.mp!;
+    const list = [{ slot: m.slot, name: w.meName, lvl: w.hero.lvl, kills: w.hero.kills, me: true }];
+    for (const a of w.allies) list.push({ slot: a.slot, name: a.name, lvl: a.lvl, kills: a.kills, me: false });
+    list.sort((a, b) => b.kills - a.kills);
+    return {
+      won,
+      title: won ? "탑을 정복했어요!" : "모두 쓰러졌어요…",
+      sub: won ? `모두 함께 ${MAX_FLOOR}층을 깼어요` : `${w.floor}층에서 ${fmtTime(time)} 동안 함께 버텼어요`,
+      cols: ["레벨", "처치"],
+      rows: list.map((r, i) => ({ slot: r.slot, name: r.name, me: r.me, rank: i === 0 && r.kills > 0 ? "MVP" : "", vals: [`Lv.${r.lvl}`, `${r.kills}마리`] })),
+      cash: this.mpCash,
+      note: `내 협동 최고 기록  ${this.mpSave.coop}층${this.mpNew ? "  ·  새 기록!" : ""}${this.mpSave.coopWins ? `  ·  탑 정복 ${this.mpSave.coopWins}번` : ""}`,
+    };
+  }
+
+  private finishMulti() {
+    const w = this.world;
+    const m = this.mp;
+    if (!m) return;
+    const won = w.state === "won";
+    const time = Math.min(w.time, WIN_TIME);
+    this.mpMark(w.floor, won);
+    this.pay(Math.floor(w.floorCash), Math.floor(time / 10), won ? w.floor * 20 + 300 : 0);
+    this.mpCash += this.gain.total;
+    m.finished();
+    this.snd.stopMusic();
+    this.mpResult = this.coopResult(won, time);
+    this.lockT = 0.8;
+    if (won) this.playStory("ending", "mpend");
+    else this.scene = "mpend";
+  }
+
+  // 같이 하는 판은 카드·상인·가방을 열어도 시간이 흘러요. 연 사람만 그 자리에 멈추고 무적이에요.
+  private holdStep(dt: number) {
+    const w = this.world;
+    const i = w.input;
+    i.x = i.y = 0;
+    i.dash = i.slash = i.parry = i.potion = i.bomb = i.gather = i.gatherHold = false;
+    w.hold = true;
+    w.update(dt);
+    if (w.state !== "play") {
+      if (this.scene === "market") this.scene = "play";
+      else if (this.scene === "inv") this.closeInv();
     }
   }
 
@@ -823,7 +1092,9 @@ export class Game {
     if (edge(0)) {
       if (this.scene === "title") { if (this.menu === "main") this.openStart(); else if (this.run) this.continueRun(); else this.newRun(); }
       else if (this.scene === "story") this.storyNext();
+      else if (this.scene === "lobby") this.mp?.start();
       else if (this.lockT > 0) { /* 막 나온 화면에서는 잠깐 입력을 받지 않아요 */ }
+      else if (this.scene === "mpend") this.mpToLobby();
       else if (this.scene === "over" || this.scene === "win") this.startRun();
       else if (this.scene === "clear") this.nextFloorGo();
       else if (this.scene === "levelup") this.pickCard(this.sel);
@@ -877,9 +1148,12 @@ export class Game {
     if (this.codeMsg.t > 0) this.codeMsg.t -= dt;
     if (this.fullMsg.t > 0) this.fullMsg.t -= dt;
     const sc = this.scene;
+    const mpLive = !!this.mp && this.mp.live && !!w.mp;
+    if (mpLive && (sc === "market" || sc === "inv" || sc === "bless" || sc === "levelup")) this.holdStep(dt);
 
     if (sc === "play") {
       this.watchPerf(raw);
+      w.hold = false;
       const k = this.keys;
       w.input.x = (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0) + pad.x;
       w.input.y = (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0) - (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) + pad.y;
@@ -889,14 +1163,15 @@ export class Game {
       if (pad.aim) { w.input.aim = true; w.input.ax = pad.ax; w.input.ay = pad.ay; }
       else if (this.mx >= 0) { w.input.aim = true; w.input.ax = w.cam.x + this.mx - W / 2; w.input.ay = w.cam.y + this.my - H / 2; }
       else w.input.aim = false;
-      w.update(dt * (w.slowT > 0 ? 0.45 : 1), this.gadgetOn("fast") ? FAST_MUL : 1);
+      if (this.leaveAsk) w.input.slash = w.input.parry = false;
+      w.update(dt * (w.slowT > 0 ? 0.45 : 1), !this.mp && this.gadgetOn("fast") ? FAST_MUL : 1);
       this.snd.intensity = w.time < 60 ? 0 : w.time < 240 ? 1 : 2;
       if (w.state === "play" && w.pending > 0) { w.wantMarket = false; this.beginBless(); }
       else if (w.wantMarket) { w.wantMarket = false; if (w.state === "play" && !w.cine) this.openMarket(); }
       if (w.state !== "play") {
         if (w.state !== "cleared" && this.runActive) { this.runActive = false; this.dropRun(); }
         if (w.endT > 1.8) this.finish();
-      } else if (!w.cine && (this.saveT += dt) >= 10) {
+      } else if (!w.cine && !this.mp && (this.saveT += dt) >= 10) {
         this.saveT = 0;
         this.saveRun();
       }
@@ -916,9 +1191,11 @@ export class Game {
         st.t += dt;
         if (this.clicked) { this.clicked = false; this.storyNext(); }
       }
-    } else if (sc === "over" || sc === "win" || sc === "title" || (sc === "settings" && this.settingsFrom === "title")) {
+    } else if (sc === "over" || sc === "win" || sc === "mpend" || sc === "title" || (sc === "settings" && this.settingsFrom === "title")) {
       this.fx.update(dt);
     }
+    if (this.mpMsg.t > 0) this.mpMsg.t -= dt;
+    this.mp?.tick(dt);
     if (this.armedT > 0 && (this.armedT -= dt) <= 0) this.armed = "";
     if (this.notice.t > 0) this.notice.t -= dt;
 
@@ -926,15 +1203,18 @@ export class Game {
     if (cur === "title" || (cur === "settings" && this.settingsFrom === "title")) {
       if (cur === "title") drawTitle(this, g, this.t);
       else drawSettings(this, g, this.t);
-    } else if (cur === "market") drawMarket(this, g, this.t);
+    } else if (cur === "mpmenu") drawMpMenu(this, g, this.t);
+    else if (cur === "lobby") drawLobby(this, g, this.t);
+    else if (cur === "market") drawMarket(this, g, this.t);
     else if (cur === "story") drawStory(this, g, this.t);
     else {
-      const calm = cur === "pause" || cur === "levelup" || cur === "bless" || cur === "settings" || cur === "inv" || cur === "clear";
+      const calm = cur === "pause" || cur === "levelup" || cur === "bless" || cur === "settings" || cur === "inv" || cur === "clear" || cur === "mpend";
       const shake = calm || this.gadgetOn("calm") ? { x: 0, y: 0 } : this.fx.shakeOffset();
       this.renderer.draw(g, w, shake, this.t);
       this.renderer.postProcess(g, this.canvas, w, this.t);
       if (cur === "play") {
         drawHud(this, g, !!w.cine);
+        if (this.mp) drawMpHud(this, g);
         if (w.cine) drawCine(g, w.cine);
         else if (w.floorIntro > 0) drawFloorIntro(g, w.floor, w.floorIntro, FLOOR_INTRO, Math.round((floorHpMul(w.floor) - 1) * 100));
       } else if (cur === "bless") { drawHud(this, g, true); drawBless(this, g, this.t); }
@@ -943,8 +1223,10 @@ export class Game {
       else if (cur === "inv") drawInventory(this, g, this.t);
       else if (cur === "settings") { drawHud(this, g, true); drawSettings(this, g, this.t); }
       else if (cur === "clear") drawClear(this, g, this.t);
+      else if (cur === "mpend") drawMpEnd(this, g);
       else drawEnd(this, g, this.t, cur === "win");
     }
+    if (this.scene !== "mpmenu") { this.nameField.hide(); this.codeField.hide(); }
     this.canvas.style.cursor = this.cursor;
     this.clicked = false;
   }
@@ -970,12 +1252,18 @@ export class Game {
   private finishFloor() {
     const w = this.world;
     const floor = w.floor;
-    this.record(floor, WIN_TIME, w.hero.kills);
+    if (this.mp) this.mpMark(floor, false);
+    else this.record(floor, WIN_TIME, w.hero.kills);
     this.pay(Math.floor(w.floorCash), Math.floor(WIN_TIME / 10), floor * 20);
     this.clear = { floor, kills: w.hero.kills, lvl: w.hero.lvl, sword: w.sword.id, ...this.gain, next: floor + 1 };
     w.nextFloor();
-    this.runActive = true;
-    this.saveRun();
+    if (this.mp) {
+      this.mpCash += this.gain.total;
+      this.mp.ready.clear();
+    } else {
+      this.runActive = true;
+      this.saveRun();
+    }
     this.snd.stopMusic();
     this.lockT = 0.8;
     this.scene = "clear";
@@ -984,6 +1272,7 @@ export class Game {
   private finish() {
     const w = this.world;
     if (w.state === "cleared") { this.finishFloor(); return; }
+    if (this.mp) { this.finishMulti(); return; }
     const won = w.state === "won";
     const time = Math.min(w.time, WIN_TIME);
     this.record(w.floor, time, w.hero.kills);

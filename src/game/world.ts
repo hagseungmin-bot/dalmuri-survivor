@@ -2,8 +2,11 @@ import { Sound } from "./audio";
 import { updateEnemies } from "./ai";
 import { CARDS, ENEMIES, isFinale, spawnTable, type Card, type EnemyType } from "./data";
 import { Fx } from "./fx";
-import { MATS, MAT_MAX, POTION_HEAL, VENDOR_NAME, cleanBag, newBag, shieldBroken, shieldById, type Bag, type MatId, type Offer, type VendorKind } from "./craft";
+import { MATS, MAT_IDS, MAT_MAX, POTION_HEAL, VENDOR_NAME, cleanBag, newBag, shieldBroken, shieldById, type Bag, type MatId, type Offer, type VendorKind } from "./craft";
 import { SWORDS, swordById, type Sword } from "./shop";
+import type { Msg } from "./net";
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Ev = { k: string; [x: string]: any };
 import { C, TAU, clamp, rand } from "./util";
 import { updateWeapons } from "./weapons";
 
@@ -12,6 +15,7 @@ export interface Enemy {
   flash: number; slow: number; t: number; face: number; cd: number; bladeCd: number;
   boss: boolean; tier: number; burn: number; burnD: number; poi: number; poiD: number; dotT: number; dead: boolean; kx: number; ky: number; phase: number; ai: number; ai2: number; big: boolean;
   frozen: number;
+  id: number; nx?: number; ny?: number;
 }
 export interface Shot {
   x: number; y: number; vx: number; vy: number; dmg: number; pierce: number; life: number; r: number;
@@ -30,6 +34,16 @@ export interface Zone { x: number; y: number; r: number; life: number; max: numb
 export interface Vendor { kind: VendorKind; x: number; y: number; t: number; max: number; offers: Offer[] }
 export interface Decal { x: number; y: number; r: number; life: number; max: number; rgb: string }
 export interface Ghost { x: number; y: number; face: number; life: number }
+// 같이 하는 다른 사람이에요.
+export interface Ally {
+  slot: number; name: string; ci: number;
+  x: number; y: number; tx: number; ty: number; vx: number; vy: number;
+  face: number; hp: number; maxHp: number; lvl: number; kills: number;
+  down: number; parry: number; inv: boolean; dash: boolean; anim: number; maker: boolean; seen: boolean; raw: number[];
+}
+export type HitRep = [number, number, number, number, number];
+export const REVIVE_TIME = 20;
+const ETYPES = Object.keys(ENEMIES) as EnemyType[];
 export interface HeroState {
   x: number; y: number; vx: number; vy: number; hp: number; maxHp: number; face: number; inv: number;
   dashT: number; dashCd: number; dashDx: number; dashDy: number; ghostT: number;
@@ -164,6 +178,24 @@ export class World {
   grid: Enemy[][] = Array.from({ length: 4096 }, () => []);
   used: Enemy[][] = [];
 
+  // 멀티플레이: 방장 PC가 몬스터를 계산하고, 손님은 받은 몬스터를 보며 싸워요. 내 몸(체력·피격·보상)은 내 PC가 정해요.
+  mp: "" | "host" | "guest" = "";
+  meSlot = 0;
+  meName = "";
+  allies: Ally[] = [];
+  coop = 1;
+  down = 0;
+  hold = false;
+  evs: Ev[] = [];
+  hits: HitRep[] = [];
+  viz: Ev[] = [];
+  allyArcs: (Arc & { ally: Ally })[] = [];
+  eid = 1;
+  mirror = new Map<number, Enemy>();
+  rec: { g: number[][]; m: number[][] } | null = null;
+  stat: number[][] = [];
+  reqs: number[][] = [];
+
   constructor(fx: Fx, snd: Sound) {
     this.fx = fx;
     this.snd = snd;
@@ -177,6 +209,7 @@ export class World {
       cash: 0, rerolls: 0, slashCd: 0, parryT: 0, parryCd: 0, parryFx: 0,
     };
     this.revived = false;
+    this.clearNet();
     this.shrooms = []; this.arcs = []; this.cine = null; this.near = -1; this.shroomT = 12;
     this.input.slash = false; this.input.parry = false; this.input.gather = false; this.input.gatherHold = false; this.input.potion = false; this.input.bomb = false;
     this.bag = newBag();
@@ -264,7 +297,21 @@ export class World {
 
   orb(x: number, y: number, a: number, speed: number, dmg: number, rgb = C.pink, r = 8) {
     if (this.shots.length > 360) return;
-    this.shots.push({ x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, dmg, pierce: 1, life: 7, r, hostile: true, rgb, hits: [], homing: 0 });
+    const vx = Math.cos(a) * speed, vy = Math.sin(a) * speed;
+    this.shots.push({ x, y, vx, vy, dmg, pierce: 1, life: 7, r, hostile: true, rgb, hits: [], homing: 0 });
+    if (this.mp === "host") this.evs.push({ k: "hs", v: [Math.round(x), Math.round(y), Math.round(vx), Math.round(vy), Math.round(dmg * 10) / 10, r, rgb] });
+  }
+
+  // 보스의 내리치기예요. 방장이 만들면 손님 PC에도 같은 자리에 생겨요(손님 쪽에서는 몬스터를 따로 만들지 않아요).
+  strike(s: Strike) {
+    this.strikes.push(s);
+    if (this.mp === "host") this.evs.push({ k: "st", v: [Math.round(s.x), Math.round(s.y), s.delay, s.r, Math.round(s.dmg * 10) / 10, s.rgb || "", s.spawn ?? 4] });
+  }
+
+  // 방장이 외치는 안내예요. 손님 화면에도 같이 떠요.
+  shout(text: string, rgb = C.gold, warn = false) {
+    this.say(text, rgb);
+    if (this.mp === "host") this.evs.push({ k: "say", s: text, c: rgb, w: warn ? 1 : 0 });
   }
 
   spawnEnemy(type: EnemyType, x: number, y: number, hpMul = 1) {
@@ -273,8 +320,9 @@ export class World {
     const boss = type === "king" || type === "queen";
     const scale = boss ? 1 + t / 600 : 1 + t / 130 + Math.pow(t / 330, 2) * 1.5;
     const fh = floorHpMul(this.floor);
+    const hp = d.hp * scale * hpMul * fh * this.hpCoop;
     const e: Enemy = {
-      type, x, y, r: d.r, hp: d.hp * scale * hpMul * fh, maxHp: d.hp * scale * hpMul * fh, speed: d.speed * (1 + Math.min(0.45, t / 1000)) * rand(0.93, 1.07),
+      id: this.eid++, type, x, y, r: d.r, hp, maxHp: hp, speed: d.speed * (1 + Math.min(0.45, t / 1000)) * rand(0.93, 1.07),
       dmg: d.dmg * (1 + t / 700) * floorDmgMul(this.floor), xp: d.xp * fh, flash: 0, slow: 0, t: rand(0, 5), face: 1, cd: rand(1, 3), bladeCd: 0,
       boss, tier: 0, burn: 0, burnD: 0, poi: 0, poiD: 0, dotT: 0, dead: false, kx: 0, ky: 0, phase: rand(0, TAU), ai: boss ? 2 : 0, ai2: 0, big: d.r > 30, frozen: 0,
     };
@@ -290,24 +338,30 @@ export class World {
     let type = tb[0][0];
     for (const [t, w] of tb) { if ((r -= w) <= 0) { type = t; break; } }
     const a = rand(0, TAU);
-    this.spawnEnemy(type, this.hero.x + Math.cos(a) * rand(700, 760), this.hero.y + Math.sin(a) * rand(420, 470));
+    const f = this.focus();
+    this.spawnEnemy(type, f.x + Math.cos(a) * rand(700, 760), f.y + Math.sin(a) * rand(420, 470));
   }
 
+  get hpCoop() { return 1 + 0.4 * (this.coop - 1); }
+
   private runEvent(ev: (typeof EVENTS)[number]) {
-    const h = this.hero;
     if (ev.kind === "ring") {
-      const n = ev.n!;
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * TAU;
-        const x = h.x + Math.cos(a) * 560;
-        const y = h.y + Math.sin(a) * 340;
-        this.spawnEnemy(ev.type!, x, y);
-        this.fx.burst(x, y, ENEMIES[ev.type!].rgb, 4, 160, 0.5, 4);
+      const hs = this.heroes();
+      const n = hs.length > 1 ? Math.ceil(ev.n! * 0.75) : ev.n!;
+      for (const h of hs) {
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * TAU;
+          const x = h.x + Math.cos(a) * 560;
+          const y = h.y + Math.sin(a) * 340;
+          this.spawnEnemy(ev.type!, x, y);
+          this.fx.burst(x, y, ENEMIES[ev.type!].rgb, 4, 160, 0.5, 4);
+        }
       }
-      this.say("몬스터 떼가 몰려와요!", C.pink);
+      this.shout("몬스터 떼가 몰려와요!", C.pink, true);
       this.fx.flash(C.pink, 0.18);
       this.snd.play("warn");
     } else {
+      const h = this.focus();
       const types: EnemyType[] = ev.both ? ["king", "queen"] : [ev.type!];
       const tier = EVENTS.slice(0, EVENTS.indexOf(ev) + 1).filter((x) => x.kind === "boss").length;
       types.forEach((t, i) => {
@@ -317,11 +371,17 @@ export class World {
       });
       const names = types.map((t) => BOSS_INTRO[t]);
       const bs = this.enemies.slice(-types.length);
-      this.cine = {
-        t: 0, dur: 3.8, slam: false,
-        x: bs.reduce((a, b) => a + b.x, 0) / bs.length, y: bs.reduce((a, b) => a + b.y, 0) / bs.length,
-        title: names.map((n) => n[0]).join(" · "), sub: ev.both ? "탑의 왕과 여왕이 함께 나타났어요" : names[0][1],
-      };
+      const title = names.map((n) => n[0]).join(" · ");
+      const sub = ev.both ? "탑의 왕과 여왕이 함께 나타났어요" : names[0][1];
+      if (this.mp) {
+        this.shout(`${title} 등장!  ${sub}`, C.red, true);
+      } else {
+        this.cine = {
+          t: 0, dur: 3.8, slam: false,
+          x: bs.reduce((a, b) => a + b.x, 0) / bs.length, y: bs.reduce((a, b) => a + b.y, 0) / bs.length,
+          title, sub,
+        };
+      }
       this.fx.flash(C.red, 0.4);
       this.snd.play("warn");
     }
@@ -331,20 +391,39 @@ export class World {
     if (e.dead) return;
     const crit = Math.random() < this.critP;
     const dmg = base * this.dmgMul * (crit ? 2 : 1);
+    this.land(e, dmg, o.kx || 0, o.ky || 0, crit);
+  }
+
+  // 한 번 맞은 모습을 보여 줘요. 손님은 방장에게 알리기만 하고, 쓰러지는 건 방장이 정해요.
+  private land(e: Enemy, dmg: number, kx: number, ky: number, crit: boolean) {
+    const guest = this.mp === "guest";
+    if (guest) this.hits.push([e.id, Math.round(dmg * 10) / 10, Math.round(kx), Math.round(ky), crit ? 1 : 0]);
     e.hp -= dmg;
+    if (guest) e.hp = Math.max(1, e.hp);
     e.flash = 0.09;
-    const k = e.boss ? 0.05 : e.big ? 0.4 : 1;
-    e.kx = clamp(e.kx + (o.kx || 0) * k, -420, 420);
-    e.ky = clamp(e.ky + (o.ky || 0) * k, -420, 420);
+    if (!guest) {
+      const k = e.boss ? 0.05 : e.big ? 0.4 : 1;
+      e.kx = clamp(e.kx + kx * k, -420, 420);
+      e.ky = clamp(e.ky + ky * k, -420, 420);
+    }
     if (crit || e.boss || this.fx.texts.length < 36) this.fx.text(e.x, e.y - e.r - 8, String(Math.round(dmg)), crit ? "#ffd24a" : "#ffffff", crit ? 28 : 18);
     if (crit) this.fx.burst(e.x, e.y, C.gold, 6, 280, 0.3, 3, true);
     this.snd.play("hit");
-    if (e.hp <= 0) this.kill(e);
+    if (!guest && e.hp <= 0) this.kill(e);
+  }
+
+  // 불·독·느려짐·얼음이에요. 손님이 건 것은 방장의 진짜 몬스터에도 걸리도록 알려요.
+  status(e: Enemy, s: { burn?: number; burnD?: number; poi?: number; poiD?: number; slow?: number; frozen?: number }, report = true) {
+    if (s.burn !== undefined) { e.burn = s.burn; e.burnD = s.burnD ?? 0; }
+    if (s.poi !== undefined) { e.poi = s.poi; e.poiD = s.poiD ?? 0; }
+    if (s.slow) e.slow = Math.max(e.slow, s.slow);
+    if (s.frozen) e.frozen = s.frozen;
+    if (report && this.mp === "guest") this.stat.push([e.id, s.burn ?? -1, s.burnD ?? 0, s.poi ?? -1, s.poiD ?? 0, s.slow ?? 0, s.frozen ?? 0]);
   }
 
   hurtHero(dmg: number) {
     const h = this.hero;
-    if (h.inv > 0 || this.state !== "play") return;
+    if (h.inv > 0 || this.state !== "play" || this.down > 0) return;
     if (h.parryT > 0) { this.parrySuccess(); return; }
     for (const n of this.nodes) n.prog = 0;
     h.hp -= dmg;
@@ -356,7 +435,7 @@ export class World {
     this.fx.ring(h.x, h.y, 10, 90, 0.35, C.red, 5);
     this.fx.text(h.x, h.y - 70, `-${Math.round(dmg)}`, "#ff6a7a", 26);
     this.snd.play("hurt");
-    this.hitstop = 0.07;
+    if (!this.mp) this.hitstop = 0.07;
     if (h.hp <= 0 && this.perks.revive && !this.revived) {
       this.revived = true;
       h.hp = h.maxHp * 0.5;
@@ -369,6 +448,7 @@ export class World {
       this.snd.play("level");
       return;
     }
+    if (h.hp <= 0 && this.mp) { this.goDown(); return; }
     if (h.hp <= 0) {
       h.hp = 0;
       this.state = "dead";
@@ -383,6 +463,11 @@ export class World {
   }
 
   dropGem(x: number, y: number, v: number, heart = false, coin = false) {
+    if (this.rec) { this.rec.g.push([Math.round(x), Math.round(y), Math.round(v * 100) / 100, heart ? 1 : 0, coin ? 1 : 0]); return; }
+    this.addGem(x, y, v, heart, coin);
+  }
+
+  private addGem(x: number, y: number, v: number, heart = false, coin = false) {
     const rgb = coin ? C.gold : heart ? C.red : v >= 20 ? C.pink : v >= 5 ? C.green : C.cyan;
     this.gems.push({ x, y, v, rgb, magnet: false, vs: 0, t: rand(0, 6), heart, coin });
     if (this.gems.length > 420) {
@@ -395,34 +480,56 @@ export class World {
   kill(e: Enemy) {
     if (e.dead) return;
     e.dead = true;
-    const d = ENEMIES[e.type];
-    const f = this.fx;
-    f.burst(e.x, e.y, d.rgb, 8 + e.r * 0.5, 300 + e.r * 4, 0.55, 4 + e.r * 0.08);
-    f.burst(e.x, e.y, C.white, 4 + e.r * 0.2, 260, 0.3, 3, true);
-    f.ring(e.x, e.y, 4, e.r * 2, 0.35, d.rgb, 3);
-    this.snd.play("kill", rand(0.8, 1.3));
-    this.hero.kills++;
+    const host = this.mp === "host";
+    const prev = this.rec;
+    if (host) this.rec = { g: [], m: [] };
+    this.killFx(e);
     if (e.frozen > 0) this.shatter(e);
     this.dropMats(e);
     if (e.boss) {
       for (let i = 0; i < 16; i++) this.dropGem(e.x + rand(-90, 90), e.y + rand(-90, 90), e.xp / 8);
       this.dropGem(e.x, e.y, 0, true);
       for (let i = 0; i < 8; i++) this.dropGem(e.x + rand(-80, 80), e.y + rand(-80, 80), 4, false, true);
+    } else {
+      this.dropGem(e.x, e.y, e.xp);
+      if (Math.random() < (e.big ? 0.6 : 0.1)) this.dropGem(e.x - 8, e.y + 4, e.big ? 4 : 1, false, true);
+      if (Math.random() < (e.type === "golem" ? 0.25 : 0.005)) this.dropGem(e.x + 10, e.y, 0, true);
+    }
+    if (host) {
+      const r = this.rec!;
+      this.rec = prev;
+      this.reward(e.x, e.y, r.g, r.m);
+      this.evs.push({ k: "die", i: e.id, x: Math.round(e.x), y: Math.round(e.y), b: e.boss ? 1 : 0, ty: e.type, g: r.g, m: r.m });
+    } else if (!this.mp) this.hero.kills++;
+  }
+
+  // 몬스터가 쓰러지는 모습이에요(소리·불꽃·보스의 큰 연출). 보상은 따로 나눠요.
+  killFx(e: Pick<Enemy, "type" | "x" | "y" | "r" | "boss">) {
+    const d = ENEMIES[e.type];
+    const f = this.fx;
+    f.burst(e.x, e.y, d.rgb, 8 + e.r * 0.5, 300 + e.r * 4, 0.55, 4 + e.r * 0.08);
+    f.burst(e.x, e.y, C.white, 4 + e.r * 0.2, 260, 0.3, 3, true);
+    f.ring(e.x, e.y, 4, e.r * 2, 0.35, d.rgb, 3);
+    this.snd.play("kill", rand(0.8, 1.3));
+    if (e.boss) {
       this.rumble(0.9, 450);
       for (let i = 0; i < 5; i++) f.ring(e.x, e.y, 10, 150 + i * 130, 0.7 + i * 0.15, i % 2 ? C.white : d.rgb, 8);
       f.burst(e.x, e.y, d.rgb, 120, 800, 1.3, 7);
       f.shake(1);
       f.flash(C.white, 0.7);
-      this.hitstop = 0.22;
-      this.slowT = 1.2;
+      if (!this.mp) { this.hitstop = 0.22; this.slowT = 1.2; }
       this.snd.play("boom");
       this.say("보스를 쓰러뜨렸어요!", C.gold);
-    } else {
-      this.dropGem(e.x, e.y, e.xp);
-      if (Math.random() < (e.big ? 0.6 : 0.1)) this.dropGem(e.x - 8, e.y + 4, e.big ? 4 : 1, false, true);
-      if (Math.random() < (e.type === "golem" ? 0.25 : 0.005)) this.dropGem(e.x + 10, e.y, 0, true);
-      if (e.big) f.shake(0.25);
-    }
+    } else if (e.r > 30) f.shake(0.25);
+  }
+
+  // 잡은 몬스터의 보상은 근처에 있는 모두가 받아요(내 몫이 줄지 않아요). 보상이 멀리 떨어진 사람에게는 가지 않아요.
+  reward(x: number, y: number, g: number[][], m: number[][]) {
+    const h = this.hero;
+    if (this.down > 0 || Math.hypot(h.x - x, h.y - y) > 1500) return;
+    h.kills++;
+    for (const d of g) this.addGem(d[0], d[1], d[2], !!d[3], !!d[4]);
+    for (const d of m) this.putMat(d[0], d[1], MAT_IDS[d[2]]);
   }
 
   private shatter(e: Enemy) {
@@ -437,7 +544,12 @@ export class World {
   }
 
   private dropMat(x: number, y: number, id: MatId) {
-    if (this.drops.length >= 36) return;
+    if (this.rec) { this.rec.m.push([Math.round(x), Math.round(y), MAT_IDS.indexOf(id)]); return; }
+    this.putMat(x, y, id);
+  }
+
+  private putMat(x: number, y: number, id: MatId) {
+    if (!id || this.drops.length >= 36) return;
     this.drops.push({ x, y, id, t: 0, vs: 0 });
   }
 
@@ -531,6 +643,263 @@ export class World {
     f.burst(h.x, h.y, C.white, 24, 500, 0.7, 3, true);
     this.say(`종결 달성!  ${c.finale!.name}`, c.rgb);
     this.snd.play("win");
+  }
+
+  // ── 멀티플레이 ─────────────────────────────────────────────
+
+  // 멀티플레이 판을 준비해요(reset 다음에 불러요). players 는 방에 모인 사람들이에요.
+  setupMulti(role: "host" | "guest", me: number, players: { slot: number; name: string }[]) {
+    this.mp = role;
+    this.meSlot = me;
+    this.meName = players.find((p) => p.slot === me)?.name ?? "";
+    this.coop = Math.max(1, players.length);
+    this.allies = players.filter((p) => p.slot !== me).map((p) => ({
+      slot: p.slot, name: p.name, ci: p.slot, x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0, face: 1, hp: 100, maxHp: 100, lvl: 1, kills: 0,
+      down: 0, parry: 0, inv: false, dash: false, anim: 0, maker: false, seen: false, raw: [],
+    }));
+    const sx = [-70, 70, -70, 70][me] ?? 0, sy = [-30, -30, 50, 50][me] ?? 0;
+    this.hero.x = sx;
+    this.hero.y = sy;
+    this.cam = { x: sx, y: sy };
+  }
+
+  endMulti() {
+    this.mp = "";
+    this.meSlot = 0;
+    this.meName = "";
+    this.coop = 1;
+    this.allies = [];
+    this.clearNet();
+  }
+
+  clearNet() {
+    this.down = 0;
+    this.hold = false;
+    this.evs = []; this.hits = []; this.viz = []; this.stat = []; this.reqs = []; this.allyArcs = [];
+    this.mirror.clear();
+    this.rec = null;
+  }
+
+  // 몬스터가 쫓아갈 수 있는 사람들(서 있는 사람만)이에요.
+  heroes(): { x: number; y: number; vx: number; vy: number }[] {
+    const h = this.hero;
+    if (!this.allies.length) return [h];
+    const out: { x: number; y: number; vx: number; vy: number }[] = this.down > 0 ? [] : [h];
+    for (const a of this.allies) if (a.down <= 0) out.push(a);
+    return out.length ? out : [h];
+  }
+
+  focus() {
+    const hs = this.heroes();
+    return hs.length === 1 ? hs[0] : hs[Math.floor(Math.random() * hs.length)];
+  }
+
+  private goDown() {
+    const h = this.hero;
+    const f = this.fx;
+    h.hp = 0;
+    this.down = REVIVE_TIME;
+    h.vx = h.vy = 0;
+    h.dashT = 0;
+    h.parryT = 0;
+    this.arcs = [];
+    this.blades.length = 0;
+    f.burst(h.x, h.y, C.pink, 60, 600, 1.2, 5);
+    f.burst(h.x, h.y, C.white, 24, 460, 0.7, 4, true);
+    for (let i = 0; i < 3; i++) f.ring(h.x, h.y, 10, 200 + i * 120, 0.8 + i * 0.2, i % 2 ? C.violet : C.pink, 6);
+    f.shake(0.8);
+    this.snd.play("boom");
+    this.say(`쓰러졌어요! ${REVIVE_TIME}초 뒤 동료 곁에서 일어나요`, C.pink);
+  }
+
+  private downTick(dt: number) {
+    this.down -= dt;
+    if (this.down > 0) return;
+    this.down = 0;
+    const h = this.hero;
+    const a = this.allies.find((o) => o.down <= 0);
+    if (a) { h.x = a.x + rand(-70, 70); h.y = a.y + rand(-50, 50); }
+    h.hp = h.maxHp * 0.5;
+    h.inv = 2.5;
+    this.fx.flash(C.white, 0.4);
+    this.fx.ring(h.x, h.y, 10, 380, 0.8, C.cyan, 8);
+    this.fx.burst(h.x, h.y, C.cyan, 40, 560, 0.9, 5);
+    this.fx.text(h.x, h.y - 90, "다시 일어났어요!", "#bff4ff", 32);
+    this.say("다시 일어났어요! 잠깐은 안전해요", C.cyan);
+    this.snd.play("level");
+  }
+
+  // 모두가 한꺼번에 쓰러지면 끝이에요.
+  wipe() {
+    if (this.state !== "play") return;
+    if (this.mp === "host") this.evs.push({ k: "over" });
+    const h = this.hero;
+    h.hp = 0;
+    this.down = 0;
+    this.state = "dead";
+    this.endT = 0;
+    this.fx.burst(h.x, h.y, C.pink, 80, 700, 1.4, 6);
+    this.fx.shake(1);
+    this.snd.play("over");
+  }
+
+  private tweenAllies(dt: number) {
+    const k = Math.min(1, dt * 12);
+    for (const a of this.allies) {
+      a.x += (a.tx - a.x) * k;
+      a.y += (a.ty - a.y) * k;
+      a.anim += dt * (Math.hypot(a.vx, a.vy) > 30 ? 9 : 2.2);
+      if (a.down > 0) a.down = Math.max(0.01, a.down - dt);
+    }
+    for (let i = this.allyArcs.length - 1; i >= 0; i--) if ((this.allyArcs[i].t += dt) >= this.allyArcs[i].max) this.allyArcs.splice(i, 1);
+  }
+
+  // 손님: 방장이 계산한 몬스터가 부드럽게 따라와요.
+  private follow(dt: number) {
+    const k = Math.min(1, dt * 14);
+    for (const e of this.enemies) {
+      if (e.dead || e.nx === undefined) continue;
+      e.x += (e.nx - e.x) * k;
+      e.y += (e.ny! - e.y) * k;
+      e.t += dt;
+      e.flash -= dt;
+      e.bladeCd -= dt;
+    }
+  }
+
+  // 내 모습을 숫자 몇 개로 줄여요.
+  me(): number[] {
+    const h = this.hero;
+    return [
+      Math.round(h.x), Math.round(h.y), Math.round(h.vx), Math.round(h.vy), h.face, Math.round(h.hp), Math.round(h.maxHp), h.lvl, h.kills,
+      Math.ceil(this.down), h.parryT > 0 ? 1 : 0, h.inv > 0 && h.dashT <= 0 ? 1 : 0, h.dashT > 0 ? 1 : 0, this.bag.maker ? 1 : 0,
+    ];
+  }
+
+  setAlly(slot: number, v: number[]) {
+    const a = this.allies.find((o) => o.slot === slot);
+    if (!a || v.length < 14) return;
+    a.raw = v;
+    a.tx = v[0]; a.ty = v[1]; a.vx = v[2]; a.vy = v[3]; a.face = v[4]; a.hp = v[5]; a.maxHp = v[6]; a.lvl = v[7]; a.kills = v[8];
+    a.down = v[9]; a.parry = v[10]; a.inv = !!v[11]; a.dash = !!v[12]; a.maker = !!v[13];
+    if (!a.seen) { a.seen = true; a.x = a.tx; a.y = a.ty; }
+  }
+
+  // 방장 → 손님 한 사람에게 줄 지금 모습이에요. 그 사람 화면 근처의 몬스터만 보내고, 처음 보내는 몬스터에만 변하지 않는 값을 붙여요.
+  snapFor(slot: number, known: Set<number>): Msg {
+    const g = this.allies.find((a) => a.slot === slot);
+    const cx = g ? g.tx : this.hero.x, cy = g ? g.ty : this.hero.y;
+    const e: number[][] = [];
+    const now: number[] = [];
+    for (const o of this.enemies) {
+      if (o.dead) continue;
+      if (!o.boss && (Math.abs(o.x - cx) > 1150 || Math.abs(o.y - cy) > 700)) continue;
+      const fl = (o.boss ? 1 : 0) | (o.big ? 2 : 0) | (o.frozen > 0 ? 4 : 0) | (o.burn > 0 ? 8 : 0) | (o.poi > 0 ? 16 : 0) | (o.slow > 0 ? 32 : 0) | (o.face > 0 ? 64 : 0);
+      const row = [o.id, ETYPES.indexOf(o.type), Math.round(o.x), Math.round(o.y), Math.max(1, Math.round(o.hp)), fl];
+      if (!known.has(o.id)) row.push(Math.round(o.maxHp), Math.round(o.dmg * 10) / 10, o.tier);
+      now.push(o.id);
+      e.push(row);
+    }
+    known.clear();
+    for (const id of now) known.add(id);
+    const a: number[][] = [[0, ...this.me()]];
+    for (const o of this.allies) if (o.slot !== slot && o.seen) a.push([o.slot, ...o.raw]);
+    return { t: "s", ti: Math.round(this.time * 100) / 100, e, a };
+  }
+
+  // 손님: 방장이 보낸 모습을 반영해요.
+  applySnap(m: Msg) {
+    if (this.state !== "play") return;
+    this.time = m.ti;
+    for (const r of m.a as number[][]) this.setAlly(r[0], r.slice(1));
+    const seen = new Set<number>();
+    for (const r of m.e as number[][]) {
+      const id = r[0];
+      const type = ETYPES[r[1]];
+      if (!type) continue;
+      seen.add(id);
+      const fl = r[5];
+      let e = this.mirror.get(id);
+      if (!e) {
+        const d = ENEMIES[type];
+        e = {
+          id, type, x: r[2], y: r[3], nx: r[2], ny: r[3], r: d.r, hp: r[4], maxHp: r[6] ?? r[4], speed: d.speed, dmg: r[7] ?? 10, xp: 0, flash: 0, slow: 0, t: rand(0, 5), face: fl & 64 ? 1 : -1, cd: 0, bladeCd: 0,
+          boss: false, tier: r[8] ?? 0, burn: 0, burnD: 0, poi: 0, poiD: 0, dotT: 0, dead: false, kx: 0, ky: 0, phase: rand(0, TAU), ai: 0, ai2: 0, big: d.r > 30, frozen: 0,
+        };
+        this.mirror.set(id, e);
+        this.enemies.push(e);
+      } else {
+        if (r.length > 6) { e.maxHp = r[6]; e.dmg = r[7]; e.tier = r[8]; }
+        if (r[4] < e.hp - 0.5) e.flash = Math.max(e.flash, 0.09);
+      }
+      e.nx = r[2]; e.ny = r[3]; e.hp = r[4]; e.face = fl & 64 ? 1 : -1;
+      e.boss = !!(fl & 1);
+      e.frozen = fl & 4 ? 1 : 0;
+      e.burn = fl & 8 ? 1 : 0;
+      e.poi = fl & 16 ? 1 : 0;
+      e.slow = fl & 32 ? 1 : 0;
+    }
+    for (const [id, e] of this.mirror) if (!seen.has(id)) { e.dead = true; this.mirror.delete(id); }
+  }
+
+  // 손님: 방장이 알려 준 사건 하나를 반영해요.
+  applyEv(ev: Ev) {
+    switch (ev.k) {
+      case "hs": {
+        const v = ev.v as [number, number, number, number, number, number, string];
+        if (this.shots.length <= 360) this.shots.push({ x: v[0], y: v[1], vx: v[2], vy: v[3], dmg: v[4], pierce: 1, life: 7, r: v[5], hostile: true, rgb: v[6], hits: [], homing: 0 });
+        break;
+      }
+      case "st": {
+        const v = ev.v as [number, number, number, number, number, string, number];
+        this.strikes.push({ x: v[0], y: v[1], t: 0, delay: v[2], r: v[3], dmg: v[4], kind: "slam", hit: false, rgb: v[5] || undefined, spawn: 0 });
+        break;
+      }
+      case "say":
+        this.say(ev.s, ev.c);
+        if (ev.w) { this.fx.flash(ev.c, 0.25); this.snd.play("warn"); }
+        break;
+      case "die": {
+        const ty = ev.ty as EnemyType;
+        const e = this.mirror.get(ev.i);
+        if (e) { e.dead = true; this.mirror.delete(ev.i); }
+        const near = Math.hypot(this.hero.x - ev.x, this.hero.y - ev.y) < 1000;
+        if (ev.b || near) this.killFx({ type: ty, x: ev.x, y: ev.y, r: ENEMIES[ty].r, boss: !!ev.b });
+        this.reward(ev.x, ev.y, ev.g, ev.m);
+        break;
+      }
+      case "v": this.addViz(ev.s, ev.l); break;
+      case "clear": this.endFloor(); break;
+      case "over": this.wipe(); break;
+    }
+  }
+
+  // 다른 사람의 칼 베기 모습이에요. 방장이 받으면 다른 손님에게도 전해 줘요.
+  addViz(slot: number, list: Ev[], relay = false) {
+    const al = this.allies.find((o) => o.slot === slot);
+    if (!al) return;
+    for (const v of list) {
+      if (v.k !== "arc" || this.allyArcs.length > 40) continue;
+      const [a, half, R, rgb] = v.v as [number, number, number, string];
+      this.allyArcs.push({ ally: al, a, t: 0, max: 0.22, rgb, half, R });
+    }
+    if (relay && list.length) this.evs.push({ k: "v", s: slot, l: list });
+  }
+
+  // 방장: 손님이 때렸다고 알려 온 것을 진짜 몬스터에 반영해요.
+  applyHits(list: HitRep[], stats: number[][]) {
+    if (!list.length && !stats.length) return;
+    const m = new Map<number, Enemy>();
+    for (const e of this.enemies) if (!e.dead) m.set(e.id, e);
+    for (const r of list) {
+      const e = m.get(r[0]);
+      if (e && r[1] > 0 && r[1] < 1e6) this.land(e, r[1], r[2], r[3], !!r[4]);
+    }
+    for (const r of stats) {
+      const e = m.get(r[0]);
+      if (!e || e.dead) continue;
+      this.status(e, { burn: r[1] >= 0 ? r[1] : undefined, burnD: r[2], poi: r[3] >= 0 ? r[3] : undefined, poiD: r[4], slow: r[5], frozen: r[6] }, false);
+    }
   }
 
   serialize(): RunSave {
@@ -667,6 +1036,7 @@ export class World {
     if (Math.abs(Math.cos(a)) > 0.25) h.face = Math.cos(a) > 0 ? 1 : -1;
     if (h.dashT <= 0) { h.vx += Math.cos(a) * 240; h.vy += Math.sin(a) * 240; }
     this.arcs.push({ a, t: 0, max: 0.22, rgb: sw.rgb, half: sw.half, R: sw.range });
+    if (this.mp) this.viz.push({ k: "arc", v: [Math.round(a * 100) / 100, sw.half, sw.range, sw.rgb] });
     this.snd.play("blade", 0.55);
     const dmg = sw.dmg;
     let hit = 0;
@@ -742,9 +1112,11 @@ export class World {
 
   private swordEffect(e: Enemy, sw: Sword) {
     if (e.dead) return;
-    if (sw.burn) { e.burn = sw.burn.dur; e.burnD = sw.burn.dps; }
-    if (sw.poison) { e.poi = sw.poison.dur; e.poiD = sw.poison.dps; }
-    if (sw.slow) e.slow = Math.max(e.slow, sw.slow);
+    const st: Parameters<World["status"]>[1] = {};
+    if (sw.burn) { st.burn = sw.burn.dur; st.burnD = sw.burn.dps; }
+    if (sw.poison) { st.poi = sw.poison.dur; st.poiD = sw.poison.dps; }
+    if (sw.slow) st.slow = sw.slow;
+    this.status(e, st);
   }
 
   private tickDots(dt: number) {
@@ -891,7 +1263,7 @@ export class World {
       if (e.dead) continue;
       const d = Math.hypot(e.x - x, e.y - y);
       if (d >= R + e.r) continue;
-      e.slow = Math.max(e.slow, 3.5);
+      this.status(e, { slow: 3.5 });
       const k = 420 / (d || 1);
       this.hurtEnemy(e, dmg, { kx: (e.x - x) * k, ky: (e.y - y) * k });
     }
@@ -935,7 +1307,7 @@ export class World {
         if (e.dead) continue;
         if (Math.hypot(e.x - z.x, (e.y - z.y) / 0.75) < z.r + e.r * 0.6) {
           this.hurtEnemy(e, z.dmg);
-          if (!fire) e.slow = Math.max(e.slow, 0.6);
+          if (!fire) this.status(e, { slow: 0.6 }, false);
         }
       }
     }
@@ -1003,7 +1375,7 @@ export class World {
       if (this.vendorT <= 0 && !this.cine && this.time < WIN_TIME - 75) this.spawnVendor();
       return;
     }
-    v.t -= dt;
+    if (!this.hold) v.t -= dt;
     if (Math.random() < dt * 6) this.fx.emit(v.x + rand(-30, 30), v.y - rand(20, 120), rand(-8, 8), rand(-30, -12), 1, 3, C.gold, 1, 0);
     if (v.t > 0) return;
     this.fx.burst(v.x, v.y - 40, C.gold, 24, 300, 0.7, 4);
@@ -1109,6 +1481,23 @@ export class World {
     }
   }
 
+  // 독버섯에서 튀어나오는 몬스터 떼예요. 손님이 캐면 방장 PC가 대신 만들어 줘요.
+  spawnPack(cx: number, cy: number) {
+    const tb = spawnTable(this.time);
+    let sum = 0;
+    for (const [, w] of tb) sum += w;
+    const n = 8;
+    for (let k = 0; k < n; k++) {
+      let q = rand(0, sum);
+      let type = tb[0][0];
+      for (const [t, w] of tb) { if ((q -= w) <= 0) { type = t; break; } }
+      const a = (k / n) * TAU;
+      const x = cx + Math.cos(a) * 230, y = cy + Math.sin(a) * 170;
+      this.spawnEnemy(type, x, y);
+      this.fx.burst(x, y, ENEMIES[type].rgb, 5, 180, 0.5, 4);
+    }
+  }
+
   private gather(i: number) {
     const s = this.shrooms.splice(i, 1)[0];
     const h = this.hero;
@@ -1136,19 +1525,8 @@ export class World {
       this.say("행운! 스킬 카드를 하나 얻었어요", C.gold);
       this.snd.play("level");
     } else {
-      const tb = spawnTable(this.time);
-      let sum = 0;
-      for (const [, w] of tb) sum += w;
-      const n = 8;
-      for (let k = 0; k < n; k++) {
-        let q = rand(0, sum);
-        let type = tb[0][0];
-        for (const [t, w] of tb) { if ((q -= w) <= 0) { type = t; break; } }
-        const a = (k / n) * TAU;
-        const x = h.x + Math.cos(a) * 230, y = h.y + Math.sin(a) * 170;
-        this.spawnEnemy(type, x, y);
-        f.burst(x, y, ENEMIES[type].rgb, 5, 180, 0.5, 4);
-      }
+      if (this.mp === "guest") this.reqs.push([Math.round(h.x), Math.round(h.y)]);
+      else this.spawnPack(h.x, h.y);
       f.flash(C.pink, 0.3);
       f.shake(0.3);
       this.say("독버섯이었어요! 몬스터가 튀어나와요", C.pink);
@@ -1281,8 +1659,8 @@ export class World {
         const d = Math.hypot(e.x - w.x, e.y - w.y);
         if (Math.abs(d - w.r) < e.r + 26) {
           w.hits.push(e);
-          e.slow = 2.4;
-          if (w.fin && !e.boss) { e.frozen = 2.4; this.fx.burst(e.x, e.y, C.white, 8, 220, 0.5, 3, true); }
+          this.status(e, { slow: 2.4, frozen: w.fin && !e.boss ? 2.4 : 0 });
+          if (w.fin && !e.boss) this.fx.burst(e.x, e.y, C.white, 8, 220, 0.5, 3, true);
           const k = 380 / (d || 1);
           this.hurtEnemy(e, w.dmg, { kx: (e.x - w.x) * k, ky: (e.y - w.y) * k });
           this.fx.burst(e.x, e.y, C.ice, 6, 200, 0.5, 3);
@@ -1383,9 +1761,12 @@ export class World {
       return;
     }
     if (this.hitstop > 0) {
-      this.hitstop -= dt;
-      f.update(dt * 0.15);
-      return;
+      if (this.mp) this.hitstop = 0;
+      else {
+        this.hitstop -= dt;
+        f.update(dt * 0.15);
+        return;
+      }
     }
     this.hintT = Math.max(0, this.hintT - dt);
     const n = this.floorIntro > 0 ? 1 : Math.max(1, Math.floor(speed));
@@ -1397,22 +1778,35 @@ export class World {
 
   private step(dt: number) {
     const f = this.fx;
+    const guest = this.mp === "guest";
+    const h = this.hero;
     if (this.slowT > 0) this.slowT -= dt;
     this.time += dt;
     for (let i = this.timers.length - 1; i >= 0; i--) {
       if ((this.timers[i].t -= dt) <= 0) { const t = this.timers[i]; this.timers.splice(i, 1); t.fn(); }
     }
-    this.moveHero(dt);
-    this.combat(dt);
-    this.tickDots(dt);
+    if (this.hold || this.down > 0) {
+      const i = this.input;
+      i.x = i.y = 0;
+      i.dash = i.slash = i.parry = i.potion = i.bomb = i.gather = i.gatherHold = false;
+      h.vx = h.vy = 0;
+      h.dashT = 0;
+      h.inv = Math.max(h.inv, 0.4);
+    }
+    const up = this.down <= 0;
+    if (up) { this.moveHero(dt); this.combat(dt); } else this.downTick(dt);
+    if (!guest) this.tickDots(dt);
     this.updateField(dt);
-    while (this.evIdx < EVENTS.length && this.time >= EVENTS[this.evIdx].t) this.runEvent(EVENTS[this.evIdx++]);
-    const t = this.time;
-    this.acc += dt * (1.7 + (t / 60) * 1.5 + (t > 420 ? ((t - 420) / 60) * 1.4 : 0));
-    const cap = Math.min(380, 70 + t * 0.8);
-    while (this.acc >= 1) { this.acc -= 1; if (this.enemies.length < cap) this.spawnOne(); }
-    updateEnemies(this, dt);
-    updateWeapons(this, dt);
+    if (!guest) {
+      while (this.evIdx < EVENTS.length && this.time >= EVENTS[this.evIdx].t) this.runEvent(EVENTS[this.evIdx++]);
+      const t = this.time;
+      this.acc += dt * (1.7 + (t / 60) * 1.5 + (t > 420 ? ((t - 420) / 60) * 1.4 : 0)) * (1 + 0.5 * (this.coop - 1));
+      const cap = Math.min(380, 70 + t * 0.8) * (1 + 0.45 * (this.coop - 1));
+      while (this.acc >= 1) { this.acc -= 1; if (this.enemies.length < cap) this.spawnOne(); }
+      updateEnemies(this, dt);
+    } else this.follow(dt);
+    if (this.allies.length) this.tweenAllies(dt);
+    if (up) updateWeapons(this, dt);
     this.updateShots(dt);
     this.updateStrikes(dt);
     this.updateWaves(dt);
@@ -1420,22 +1814,25 @@ export class World {
     this.updateDrops(dt);
     this.updateBombs(dt);
     this.updateZones(dt);
-    this.contact();
+    if (up) this.contact();
     let w = 0;
     for (const e of this.enemies) if (!e.dead) this.enemies[w++] = e;
     this.enemies.length = w;
     for (let i = this.decals.length - 1; i >= 0; i--) if ((this.decals[i].life -= dt) <= 0) this.decals.splice(i, 1);
     for (let i = this.ghosts.length - 1; i >= 0; i--) if ((this.ghosts[i].life -= dt) <= 0) this.ghosts.splice(i, 1);
-    const h = this.hero;
-    this.cam.x += (h.x + h.vx * 0.2 - this.cam.x) * Math.min(1, dt * 7);
-    this.cam.y += (h.y + h.vy * 0.2 - this.cam.y) * Math.min(1, dt * 7);
+    const spec = up ? h : this.allies.find((a) => a.down <= 0) || h;
+    this.cam.x += (spec.x + spec.vx * 0.2 - this.cam.x) * Math.min(1, dt * 7);
+    this.cam.y += (spec.y + spec.vy * 0.2 - this.cam.y) * Math.min(1, dt * 7);
     f.update(dt);
-    if (this.time >= WIN_TIME && this.state === "play") this.endFloor();
+    if (!guest && this.time >= WIN_TIME && this.state === "play") this.endFloor();
+    if (this.mp === "host" && this.down > 0 && this.state === "play" && this.allies.every((a) => a.down > 0)) this.wipe();
   }
 
-  private endFloor() {
+  endFloor() {
     const f = this.fx;
     const h = this.hero;
+    if (this.state !== "play") return;
+    if (this.mp === "host") this.evs.push({ k: "clear" });
     this.state = this.floor >= MAX_FLOOR ? "won" : "cleared";
     this.endT = 0;
     for (const e of this.enemies) { if (!e.dead) { e.dead = true; f.burst(e.x, e.y, ENEMIES[e.type].rgb, 10, 400, 0.8, 5); } }
@@ -1463,6 +1860,8 @@ export class World {
     this.enemies = []; this.shots = []; this.gems = []; this.strikes = []; this.waves = [];
     this.decals = []; this.ghosts = []; this.blades = []; this.timers = [];
     this.shrooms = []; this.arcs = []; this.cine = null; this.near = -1;
+    this.clearNet();
+    for (const a of this.allies) { a.down = 0; a.seen = false; }
     this.hitstop = 0; this.slowT = 0; this.gemCombo = 0; this.floorCash = 0;
     this.input.slash = false; this.input.parry = false; this.input.gather = false; this.input.gatherHold = false; this.input.potion = false; this.input.bomb = false;
     this.resetField();
