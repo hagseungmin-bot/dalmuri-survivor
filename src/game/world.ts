@@ -7,7 +7,7 @@ import { SWORDS, swordById, type Sword } from "./shop";
 import type { Msg } from "./net";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Ev = { k: string; [x: string]: any };
-import { C, TAU, clamp, rand } from "./util";
+import { ALLY_RGB, C, TAU, clamp, rand } from "./util";
 import { updateWeapons } from "./weapons";
 
 export interface Enemy {
@@ -43,6 +43,33 @@ export interface Ally {
 }
 export type HitRep = [number, number, number, number, number];
 export const REVIVE_TIME = 20;
+
+// 서로 대전: 몬스터 없는 경기장에서 칼·패링·대시로만 싸워요.
+export const DUEL_HP = 100;
+export const DUEL_DMG = 20;
+export const DUEL_WINDUP = 0.18;
+export const DUEL_SLASH_CD = 0.5;
+export const DUEL_STUN = 0.9;
+export const DUEL_COUNT = 3.2;
+export const DUEL_BODY = 30;
+export const DUEL_WINS = 2;
+export const ARENA = { cx: 0, cy: 24, a: 560, b: 300 };
+export const ZONE_START = 25;
+export const ZONE_SHRINK = 40;
+export const ZONE_MIN = 0.3;
+export const ZONE_DPS = 14;
+export const zoneScale = (ft: number) => 1 - (1 - ZONE_MIN) * clamp((ft - ZONE_START) / ZONE_SHRINK, 0, 1);
+export const inArena = (x: number, y: number, s = 1, pad = 0) => {
+  const nx = (x - ARENA.cx) / (ARENA.a * s - pad);
+  const ny = (y - ARENA.cy) / (ARENA.b * s - pad);
+  return nx * nx + ny * ny <= 1;
+};
+export interface Duel {
+  ph: "count" | "fight" | "end";
+  rd: number; cnt: number; ft: number; stun: number; mute: number;
+  wins: Record<number, number>; win: number; order: number[]; zoneT: number; over: boolean;
+}
+export interface DuelStrike { x: number; y: number; a: number; half: number; R: number; t: number; max: number; rgb: string; from: number }
 const ETYPES = Object.keys(ENEMIES) as EnemyType[];
 export interface HeroState {
   x: number; y: number; vx: number; vy: number; hp: number; maxHp: number; face: number; inv: number;
@@ -192,6 +219,9 @@ export class World {
   allyArcs: (Arc & { ally: Ally })[] = [];
   eid = 1;
   mirror = new Map<number, Enemy>();
+  duel: Duel | null = null;
+  dstrikes: DuelStrike[] = [];
+  dev: (string | number)[][] = [];
   rec: { g: number[][]; m: number[][] } | null = null;
   stat: number[][] = [];
   reqs: number[][] = [];
@@ -209,6 +239,7 @@ export class World {
       cash: 0, rerolls: 0, slashCd: 0, parryT: 0, parryCd: 0, parryFx: 0,
     };
     this.revived = false;
+    this.duel = null;
     this.clearNet();
     this.shrooms = []; this.arcs = []; this.cine = null; this.near = -1; this.shroomT = 12;
     this.input.slash = false; this.input.parry = false; this.input.gather = false; this.input.gatherHold = false; this.input.potion = false; this.input.bomb = false;
@@ -665,6 +696,7 @@ export class World {
 
   endMulti() {
     this.mp = "";
+    this.duel = null;
     this.meSlot = 0;
     this.meName = "";
     this.coop = 1;
@@ -676,6 +708,7 @@ export class World {
     this.down = 0;
     this.hold = false;
     this.evs = []; this.hits = []; this.viz = []; this.stat = []; this.reqs = []; this.allyArcs = [];
+    this.dstrikes = []; this.dev = [];
     this.mirror.clear();
     this.rec = null;
   }
@@ -749,7 +782,7 @@ export class World {
       a.x += (a.tx - a.x) * k;
       a.y += (a.ty - a.y) * k;
       a.anim += dt * (Math.hypot(a.vx, a.vy) > 30 ? 9 : 2.2);
-      if (a.down > 0) a.down = Math.max(0.01, a.down - dt);
+      if (a.down > 0 && !this.duel) a.down = Math.max(0.01, a.down - dt);
     }
     for (let i = this.allyArcs.length - 1; i >= 0; i--) if ((this.allyArcs[i].t += dt) >= this.allyArcs[i].max) this.allyArcs.splice(i, 1);
   }
@@ -767,18 +800,262 @@ export class World {
     }
   }
 
+  // ── 서로 대전 ─────────────────────────────────────────────
+
+  setupDuel(role: "host" | "guest", me: number, players: { slot: number; name: string }[]) {
+    this.setupMulti(role, me, players);
+    this.duel = { ph: "count", rd: 0, cnt: DUEL_COUNT, ft: 0, stun: 0, mute: 0, wins: {}, win: -2, order: players.map((p) => p.slot).sort((a, b) => a - b), zoneT: 0, over: false };
+    this.floorIntro = 0;
+    this.hero.maxHp = this.hero.hp = DUEL_HP;
+    this.cam = { x: 0, y: 0 };
+    this.dstrikes = [];
+    this.dev = [];
+  }
+
+  // 자리는 모인 사람 수에 맞춰 경기장 안쪽 고리에 고르게 정해요.
+  duelSpawn(slot: number) {
+    const d = this.duel!;
+    const n = d.order.length;
+    const i = Math.max(0, d.order.indexOf(slot));
+    const ang = n === 2 ? (i === 0 ? Math.PI : 0) : -Math.PI / 2 + (i * TAU) / n + (n === 4 ? Math.PI / 4 : 0);
+    return { x: Math.round(ARENA.cx + ARENA.a * 0.55 * Math.cos(ang)), y: Math.round(ARENA.cy + ARENA.b * 0.55 * Math.sin(ang)) };
+  }
+
+  // 새 판을 시작해요: 모두 제자리에서 체력을 채우고 숫자를 세요.
+  duelRound(rd: number, wins: Record<number, number>, order?: number[]) {
+    const d = this.duel;
+    if (!d) return;
+    if (order && order.length) d.order = order.slice();
+    d.rd = rd; d.wins = { ...wins }; d.ph = "count"; d.cnt = DUEL_COUNT; d.ft = 0; d.stun = 0; d.win = -2; d.mute = 0.45; d.zoneT = 0; d.over = false;
+    const h = this.hero;
+    const p = this.duelSpawn(this.meSlot);
+    h.x = p.x; h.y = p.y; h.vx = h.vy = 0;
+    h.hp = h.maxHp = DUEL_HP;
+    h.inv = 0; h.dashT = 0; h.dashCd = 0; h.slashCd = 0; h.parryT = 0; h.parryCd = 0; h.parryFx = 0;
+    h.face = p.x < 0 ? 1 : -1;
+    this.down = 0;
+    this.arcs = []; this.dstrikes = []; this.allyArcs = []; this.ghosts = [];
+    this.input.slash = this.input.parry = this.input.dash = false;
+    for (const a of this.allies) {
+      const s = this.duelSpawn(a.slot);
+      a.x = a.tx = s.x; a.y = a.ty = s.y; a.vx = a.vy = 0;
+      a.hp = a.maxHp = DUEL_HP; a.down = 0; a.parry = 0; a.inv = false; a.dash = false; a.seen = true;
+      a.face = s.x < 0 ? 1 : -1;
+      a.raw = [s.x, s.y, 0, 0, a.face, DUEL_HP, DUEL_HP, 1, a.kills, 0, 0, 0, 0, 0];
+    }
+    this.fx.clear();
+    this.snd.play("bell");
+  }
+
+  duelFight() {
+    const d = this.duel;
+    if (!d) return;
+    d.ph = "fight"; d.ft = 0; d.cnt = 0;
+    this.hero.inv = 0;
+    this.fx.ring(this.hero.x, this.hero.y, 10, 260, 0.5, C.gold, 6);
+    this.snd.play("warn");
+  }
+
+  duelEnd(win: number, wins: Record<number, number>, over = false) {
+    const d = this.duel;
+    if (!d) return;
+    d.ph = "end"; d.win = win; d.wins = { ...wins }; d.over = over;
+    const h = this.hero;
+    h.inv = Math.max(h.inv, 5);
+    if (win === this.meSlot && this.down <= 0) {
+      for (let i = 0; i < 4; i++) this.fx.ring(h.x, h.y, 10, 220 + i * 140, 0.8 + i * 0.15, i % 2 ? C.white : C.gold, 7);
+      this.fx.burst(h.x, h.y, C.gold, 50, 560, 1, 5);
+      this.snd.play("win");
+    } else this.snd.play("bell");
+  }
+
+  // 경기장에 남은 사람(서 있는 사람)의 자리 번호예요.
+  duelAlive(): number[] {
+    const out: number[] = [];
+    if (this.down <= 0) out.push(this.meSlot);
+    for (const a of this.allies) if (a.down <= 0 && a.hp > 0) out.push(a.slot);
+    return out;
+  }
+
+  duelHp(slot: number) {
+    if (slot === this.meSlot) return this.hero.hp;
+    return this.allies.find((a) => a.slot === slot)?.hp ?? 0;
+  }
+
+  private keepInArena() {
+    const h = this.hero;
+    const aa = ARENA.a - 26, bb = ARENA.b - 20;
+    const nx = (h.x - ARENA.cx) / aa, ny = (h.y - ARENA.cy) / bb;
+    const m = Math.hypot(nx, ny);
+    if (m <= 1) return;
+    h.x = ARENA.cx + (nx / m) * aa;
+    h.y = ARENA.cy + (ny / m) * bb;
+    const gx = nx / aa, gy = ny / bb;
+    const gn = Math.hypot(gx, gy) || 1;
+    const vn = (h.vx * gx + h.vy * gy) / gn;
+    if (vn > 0) { h.vx -= (gx / gn) * vn; h.vy -= (gy / gn) * vn; }
+  }
+
+  private stepDuel(dt: number) {
+    const d = this.duel!;
+    const h = this.hero;
+    const f = this.fx;
+    const i = this.input;
+    this.time += dt;
+    this.hitstop = 0;
+    for (let k = this.timers.length - 1; k >= 0; k--) {
+      if ((this.timers[k].t -= dt) <= 0) { const t = this.timers[k]; this.timers.splice(k, 1); t.fn(); }
+    }
+    if (d.mute > 0) d.mute -= dt;
+    if (d.ph === "count") {
+      d.cnt = Math.max(0, d.cnt - dt);
+      if (d.cnt <= 0) this.duelFight();
+    } else if (d.ph === "fight") d.ft += dt;
+    if (d.stun > 0) d.stun -= dt;
+    const fight = d.ph === "fight";
+    const out = this.down > 0;
+    i.potion = i.bomb = i.gather = i.gatherHold = false;
+    if (!fight || out || d.stun > 0) {
+      i.dash = i.slash = i.parry = false;
+      i.x = i.y = 0;
+    }
+    if (!fight) h.inv = Math.max(h.inv, 0.3);
+    if (out) { h.vx = h.vy = 0; h.dashT = 0; }
+    else { this.moveHero(dt); this.combat(dt); this.keepInArena(); }
+    if (fight && !out && !inArena(h.x, h.y, zoneScale(d.ft))) {
+      h.hp -= ZONE_DPS * dt;
+      if ((d.zoneT -= dt) <= 0) {
+        d.zoneT = 0.45;
+        f.burst(h.x, h.y + 30, C.red, 8, 260, 0.4, 3);
+        f.flash(C.red, 0.14);
+        this.snd.play("hurt", 0.5);
+      }
+      if (h.hp <= 0) this.duelKO();
+    }
+    for (let k = this.dstrikes.length - 1; k >= 0; k--) {
+      const st = this.dstrikes[k];
+      if ((st.t += dt) >= st.max) { this.dstrikes.splice(k, 1); this.duelLand(st); }
+    }
+    this.tweenAllies(dt);
+    for (let k = this.ghosts.length - 1; k >= 0; k--) if ((this.ghosts[k].life -= dt) <= 0) this.ghosts.splice(k, 1);
+    this.cam.x = 0;
+    this.cam.y = 0;
+    f.update(dt);
+  }
+
+  private duelSlash() {
+    const h = this.hero;
+    const a = this.aimAngle();
+    const sw = SWORDS[0];
+    h.slashCd = DUEL_SLASH_CD;
+    if (Math.abs(Math.cos(a)) > 0.25) h.face = Math.cos(a) > 0 ? 1 : -1;
+    if (h.dashT <= 0) { h.vx += Math.cos(a) * 200; h.vy += Math.sin(a) * 200; }
+    this.arcs.push({ a, t: 0, max: 0.22, rgb: sw.rgb, half: sw.half, R: sw.range });
+    this.viz.push({ k: "arc", v: [Math.round(a * 100) / 100, sw.half, sw.range, sw.rgb, DUEL_WINDUP] });
+    this.snd.play("blade", 0.55);
+  }
+
+  // 다른 사람이 칼을 휘둘렀어요. 잠깐 뒤에 그 자리를 베고, 그 사이에 피하거나 막을 수 있어요.
+  duelArc(al: Ally, a: number, half: number, R: number, wind: number) {
+    const d = this.duel;
+    if (!d || d.ph !== "fight" || this.dstrikes.length > 12) return;
+    this.dstrikes.push({ x: al.x, y: al.y, a, half, R, t: 0, max: wind, rgb: ALLY_RGB[al.ci % ALLY_RGB.length], from: al.slot });
+  }
+
+  private duelLand(s: DuelStrike) {
+    const d = this.duel!;
+    const h = this.hero;
+    if (d.ph !== "fight" || this.down > 0) return;
+    const dx = h.x - s.x, dy = h.y - s.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > s.R + DUEL_BODY) return;
+    let da = Math.atan2(dy, dx) - s.a;
+    da = Math.atan2(Math.sin(da), Math.cos(da));
+    if (Math.abs(da) > s.half + Math.atan2(DUEL_BODY, Math.max(dist, 1))) return;
+    const f = this.fx;
+    if (h.parryT > 0) {
+      this.parrySuccess();
+      this.dev.push(["pry", s.from]);
+      return;
+    }
+    if (h.inv > 0 || h.dashT > 0) { f.text(h.x, h.y - 122, "회피!", "#9fe8ff", 26); return; }
+    h.hp -= DUEL_DMG;
+    h.inv = 0.5;
+    const n = dist || 1;
+    h.vx += (dx / n) * 800;
+    h.vy += (dy / n) * 800;
+    this.rumble(0.7, 220);
+    f.shake(0.5);
+    f.flash(C.red, 0.35);
+    f.burst(h.x, h.y, C.red, 16, 340, 0.5, 4);
+    f.ring(h.x, h.y, 10, 90, 0.35, C.red, 5);
+    f.text(h.x, h.y - 122, `-${DUEL_DMG}`, "#ff6a7a", 28);
+    this.snd.play("hurt");
+    this.dev.push(["hit", s.from, DUEL_DMG]);
+    if (h.hp <= 0) this.duelKO();
+  }
+
+  private duelKO() {
+    const h = this.hero;
+    const f = this.fx;
+    h.hp = 0;
+    this.down = 1;
+    h.vx = h.vy = 0;
+    h.dashT = 0;
+    h.parryT = 0;
+    this.arcs = [];
+    f.burst(h.x, h.y, C.pink, 60, 600, 1.2, 5);
+    f.burst(h.x, h.y, C.white, 24, 460, 0.7, 4, true);
+    for (let i = 0; i < 3; i++) f.ring(h.x, h.y, 10, 200 + i * 120, 0.8 + i * 0.2, i % 2 ? C.violet : C.pink, 6);
+    f.shake(0.8);
+    this.snd.play("boom");
+  }
+
+  // 방장이 전해 준, 나에게 온 사건이에요: 내 칼이 맞았거나(hit), 패링당했어요(pry).
+  duelEvent(from: number, ev: (string | number)[]) {
+    const d = this.duel;
+    if (!d || d.ph === "count") return;
+    const al = this.allies.find((o) => o.slot === from);
+    const h = this.hero;
+    if (ev[0] === "hit") {
+      h.kills++;
+      this.snd.play("kill", 1.2);
+      this.rumble(0.35, 90);
+      if (al) this.fx.burst(al.x, al.y, C.gold, 12, 360, 0.4, 3, true);
+    } else if (ev[0] === "pry" && this.down <= 0 && d.ph === "fight") {
+      d.stun = DUEL_STUN;
+      h.dashT = 0;
+      h.slashCd = Math.max(h.slashCd, DUEL_STUN);
+      h.vx = h.vy = 0;
+      if (al) {
+        const dx = h.x - al.x, dy = h.y - al.y, n = Math.hypot(dx, dy) || 1;
+        h.vx = (dx / n) * 520;
+        h.vy = (dy / n) * 520;
+      }
+      this.fx.text(h.x, h.y - 140, "패링당했어요!", "#ff9aaa", 26);
+      this.fx.ring(h.x, h.y, 10, 160, 0.4, C.pink, 5);
+      this.fx.shake(0.4);
+      this.snd.play("zap");
+    }
+  }
+
   // 내 모습을 숫자 몇 개로 줄여요.
   me(): number[] {
     const h = this.hero;
     return [
       Math.round(h.x), Math.round(h.y), Math.round(h.vx), Math.round(h.vy), h.face, Math.round(h.hp), Math.round(h.maxHp), h.lvl, h.kills,
-      Math.ceil(this.down), h.parryT > 0 ? 1 : 0, h.inv > 0 && h.dashT <= 0 ? 1 : 0, h.dashT > 0 ? 1 : 0, this.bag.maker ? 1 : 0,
+      Math.ceil(this.down), h.parryT > 0 ? 1 : this.duel && this.duel.stun > 0 ? 2 : 0, h.inv > 0 && h.dashT <= 0 ? 1 : 0, h.dashT > 0 ? 1 : 0, this.bag.maker ? 1 : 0,
     ];
   }
 
   setAlly(slot: number, v: number[]) {
     const a = this.allies.find((o) => o.slot === slot);
     if (!a || v.length < 14) return;
+    if (this.duel && this.duel.mute > 0) return;
+    if (this.duel && a.seen && v[5] <= a.hp - 5 && this.duel.ph === "fight") {
+      this.fx.text(a.x, a.y - 122, `-${Math.round(a.hp - v[5])}`, "#ff8a9a", 24);
+      this.fx.burst(a.x, a.y, C.red, 10, 300, 0.4, 3);
+    }
     a.raw = v;
     a.tx = v[0]; a.ty = v[1]; a.vx = v[2]; a.vy = v[3]; a.face = v[4]; a.hp = v[5]; a.maxHp = v[6]; a.lvl = v[7]; a.kills = v[8];
     a.down = v[9]; a.parry = v[10]; a.inv = !!v[11]; a.dash = !!v[12]; a.maker = !!v[13];
@@ -869,6 +1146,8 @@ export class World {
         break;
       }
       case "v": this.addViz(ev.s, ev.l); break;
+      case "dr": this.duelRound(ev.rd, ev.wins || {}, ev.order); break;
+      case "de": this.duelEnd(ev.win, ev.wins || {}, !!ev.over); break;
       case "clear": this.endFloor(); break;
       case "over": this.wipe(); break;
     }
@@ -880,8 +1159,11 @@ export class World {
     if (!al) return;
     for (const v of list) {
       if (v.k !== "arc" || this.allyArcs.length > 40) continue;
-      const [a, half, R, rgb] = v.v as [number, number, number, string];
-      this.allyArcs.push({ ally: al, a, t: 0, max: 0.22, rgb, half, R });
+      const [a, half, R, rgb, wind] = v.v as [number, number, number, string, number?];
+      if (this.duel && wind) {
+        this.allyArcs.push({ ally: al, a, t: -wind, max: 0.22, rgb, half, R });
+        this.duelArc(al, a, half, R, wind);
+      } else this.allyArcs.push({ ally: al, a, t: 0, max: 0.22, rgb, half, R });
     }
     if (relay && list.length) this.evs.push({ k: "v", s: slot, l: list });
   }
@@ -996,6 +1278,16 @@ export class World {
     const h = this.hero;
     const i = this.input;
     if (i.aim) return Math.atan2(i.ay - h.y, i.ax - h.x);
+    if (this.duel) {
+      let best = 520;
+      let ang = h.face > 0 ? 0 : Math.PI;
+      for (const a of this.allies) {
+        if (a.down > 0) continue;
+        const d = Math.hypot(a.x - h.x, a.y - h.y);
+        if (d < best) { best = d; ang = Math.atan2(a.y - h.y, a.x - h.x); }
+      }
+      return ang;
+    }
     const t = this.nearest(h.x, h.y, 1, 320)[0];
     if (t) return Math.atan2(t.y - h.y, t.x - h.x);
     return h.face > 0 ? 0 : Math.PI;
@@ -1013,7 +1305,7 @@ export class World {
     }
     if (inp.parry) {
       inp.parry = false;
-      if (shieldBroken(this.bag)) this.hint("방패가 부서져서 패링할 수 없어요. I 키로 수리하거나 새로 만들어요");
+      if (!this.duel && shieldBroken(this.bag)) this.hint("방패가 부서져서 패링할 수 없어요. I 키로 수리하거나 새로 만들어요");
       else if (h.parryCd <= 0 && h.parryT <= 0) {
         h.parryT = this.parryDur;
         h.parryCd = this.parryCdMax;
@@ -1029,6 +1321,7 @@ export class World {
   }
 
   private slash() {
+    if (this.duel) { this.duelSlash(); return; }
     const h = this.hero;
     const a = this.aimAngle();
     const sw = this.sword;
@@ -1182,6 +1475,7 @@ export class World {
     f.burst(h.x, h.y, C.white, 26, 520, 0.5, 4, true);
     f.text(h.x, h.y - 84, "패링!", "#bff4ff", 34);
     this.snd.play("zap");
+    if (this.duel) return;
     const mk = this.bag.maker;
     const dmg = (4 + h.lvl * 0.3) * (mk ? 8 : 1);
     for (const e of this.enemies) {
@@ -1195,7 +1489,7 @@ export class World {
   }
 
   private wearShield() {
-    if (this.parryPaid) return;
+    if (this.duel || this.parryPaid) return;
     this.parryPaid = true;
     const b = this.bag;
     if (b.maker) return;
@@ -1751,6 +2045,7 @@ export class World {
     const f = this.fx;
     if (this.banner.t > 0) this.banner.t -= dt;
     if (this.floorIntro > 0) this.floorIntro -= dt;
+    if (this.duel) { this.stepDuel(dt); return; }
     if (this.state !== "play") {
       this.endT += dt;
       f.update(dt);

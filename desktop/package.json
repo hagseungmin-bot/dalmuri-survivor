@@ -1,6 +1,6 @@
 {
   "name": "dalmuri-survivor-desktop",
-  "version": "7.0.0",
+  "version": "8.0.0",
   "description": "달무리 서바이버 데스크톱 실행 파일",
   "private": true,
   "main": "main.js",

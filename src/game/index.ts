@@ -3,8 +3,8 @@ import { Sound } from "./audio";
 import { MAT_IDS, MAT_MAX, applyCraft, applySupply, benchTotal, benchView, cleanBag, emptyMats, makeOffers, shieldById, supplyById, supplyCheck, swordBroken, type MatId, type Mats, type Recipe } from "./craft";
 import { Field } from "./field";
 import { Fx } from "./fx";
-import { Multi, type MpResult } from "./mp";
-import { drawLobby, drawMpEnd, drawMpHud, drawMpMenu } from "./mpui";
+import { Multi, type MpResult, type RaceRow } from "./mp";
+import { drawDuelHud, drawLobby, drawMpEnd, drawMpHud, drawMpMenu } from "./mpui";
 import { CODE_LEN, NetError, WHY_TEXT, cleanCode } from "./net";
 import { Renderer } from "./render";
 import { drawSettings, drawTitle } from "./menu";
@@ -13,7 +13,7 @@ import { BLESS_TIME, STORY, drawBless, drawClear, drawFloorIntro, drawStory, sli
 import { BENCH_RES, drawInventory, drawMarket } from "./market";
 import { drawCine, drawEnd, drawHud, drawLevelUp, drawPause } from "./ui";
 import { C, H, W, clamp, fmtTime } from "./util";
-import { FLOOR_INTRO, MAX_FLOOR, WIN_TIME, World, floorHpMul, isRunSave, type RunSave } from "./world";
+import { DUEL_WINS, FLOOR_INTRO, MAX_FLOOR, WIN_TIME, World, floorHpMul, isRunSave, type RunSave } from "./world";
 
 type Scene = "title" | "settings" | "market" | "inv" | "story" | "play" | "bless" | "levelup" | "pause" | "clear" | "over" | "win" | "mpmenu" | "lobby" | "mpend";
 const SAVE = "dalmuri-save-v1";
@@ -646,8 +646,9 @@ export class Game {
 
   nextFloorGo() {
     if (this.lockT > 0 || !this.clear) return;
-    if (this.mp) { this.mp.pressNext(); return; }
+    if (this.mp?.mode === "coop") { this.mp.pressNext(); return; }
     this.begin();
+    if (this.mp) this.runActive = false;
   }
 
   toggleRumble() {
@@ -767,7 +768,7 @@ export class Game {
       case "mpend":
         if (this.lockT > 0) break;
         if (c === "Enter") this.mpToLobby();
-        else if (c === "Escape") this.mpLeave();
+        else if (c === "Escape" && !this.mpResult?.wait) this.mpLeave();
         break;
       case "market": {
         const n = this.world.vendor?.offers.length ?? 0;
@@ -803,7 +804,7 @@ export class Game {
         else if (c === "KeyE") this.world.input.gather = true;
         else if (c === "Digit1" || c === "Numpad1") this.world.input.potion = true;
         else if (c === "Digit2" || c === "Numpad2") this.world.input.bomb = true;
-        else if (c === "KeyI") this.openInv("play");
+        else if (c === "KeyI" && !this.world.duel) this.openInv("play");
         break;
       case "pause":
         if (c === "Escape" || c === "KeyP") this.resume();
@@ -959,7 +960,9 @@ export class Game {
     if (this.lockT > 0) return;
     const m = this.mp;
     if (!m) { this.scene = "mpmenu"; return; }
+    if (this.mpResult?.wait) return;
     m.finished();
+    this.world.duel = null;
     this.world.clearNet();
     this.mpResult = null;
     this.fx.clear();
@@ -977,17 +980,21 @@ export class Game {
     this.mpCash = 0;
     this.mpNew = false;
     const floor = clamp(Math.round(Number(this.q.get("floor") || 1)) || 1, 1, MAX_FLOOR);
-    w.sword = swordById(this.inv.sword);
-    w.perks = { ...this.inv.perks };
-    w.makerShield = !!this.inv.dev && !!this.inv.mshield;
+    const fair = m.mode !== "coop";
+    w.sword = swordById(fair ? "wood" : this.inv.sword);
+    w.perks = fair ? {} : { ...this.inv.perks };
+    w.makerShield = !fair && !!this.inv.dev && !!this.inv.mshield;
     w.reset(Number(this.q.get("t") || 0), floor);
-    w.setupMulti(m.role, m.slot, m.players);
+    if (m.mode === "duel") w.setupDuel(m.role, m.slot, m.players);
+    else if (m.mode === "coop") w.setupMulti(m.role, m.slot, m.players);
     this.syncVendors();
-    if (this.inv.dev) this.fillMats();
-    if (this.q.has("god")) w.hero.maxHp = w.hero.hp = 99999;
+    if (m.mode === "race") w.canWitch = w.canSmith = false;
+    if (this.inv.dev && !fair) this.fillMats();
+    if (this.q.has("god") && m.mode !== "duel") w.hero.maxHp = w.hero.hp = 99999;
     this.codeOpen = false;
     this.begin();
     this.runActive = false;
+    if (m.mode === "duel") w.duelRound(1, {}, w.duel!.order);
   }
 
   // 모두가 '다음 층 준비'를 눌렀을 때 같이 올라가요.
@@ -1000,8 +1007,12 @@ export class Game {
   private mpMark(floor: number, won: boolean) {
     if (this.cheat) return;
     const s = this.mpSave;
-    if (floor > s.coop) { s.coop = floor; this.mpNew = floor > 1; }
-    if (won) s.coopWins++;
+    if (this.mp?.mode === "race") {
+      if (floor > s.race) { s.race = floor; this.mpNew = floor > 1; }
+    } else {
+      if (floor > s.coop) { s.coop = floor; this.mpNew = floor > 1; }
+      if (won) s.coopWins++;
+    }
     this.saveMp();
   }
 
@@ -1037,6 +1048,108 @@ export class Game {
     this.lockT = 0.8;
     if (won) this.playStory("ending", "mpend");
     else this.scene = "mpend";
+  }
+
+  // 경쟁: 내 판이 끝났어요(쓰러졌거나 10층을 깼어요). 다른 사람들이 끝날 때까지 순위표를 보며 기다려요.
+  private finishRaceRun() {
+    const w = this.world;
+    const m = this.mp;
+    if (!m) return;
+    const won = w.state === "won";
+    const time = Math.min(w.time, WIN_TIME);
+    this.mpMark(w.floor, won);
+    this.pay(Math.floor(w.floorCash), Math.floor(time / 10), won ? w.floor * 20 + 300 : 0);
+    this.mpCash += this.gain.total;
+    this.snd.stopMusic();
+    m.raceEnd(won ? 2 : 1);
+    this.mpResult = this.raceResult(false);
+    this.lockT = 0.8;
+    this.scene = "mpend";
+  }
+
+  // 경쟁이 모두 끝났어요: 최종 순위표를 보여 줘요.
+  finishRace() {
+    const m = this.mp;
+    if (!m) return;
+    m.finished();
+    const rows = m.raceView();
+    const first = rows[0];
+    if (!this.cheat && first && first.slot === m.slot && first.st !== 3 && rows.length > 1) { this.mpSave.raceWins++; this.saveMp(); }
+    this.mpResult = this.raceResult(true);
+    if (this.scene !== "mpend") {
+      this.snd.stopMusic();
+      this.lockT = 0.8;
+      this.scene = "mpend";
+    }
+  }
+
+  raceResult(done: boolean): MpResult {
+    const m = this.mp!;
+    const rows = m.raceView();
+    const mine = rows.find((r) => r.slot === m.slot);
+    const rank = Math.max(0, rows.filter((r) => r.st !== 3).findIndex((r) => r.slot === m.slot)) + 1;
+    const place = (r: RaceRow) => (r.st === 2 ? "정복" : `${r.floor}층`);
+    const reach = (r: RaceRow) => (r.st === 2 ? "탑 꼭대기까지" : `${r.floor}층까지`);
+    const fallen = mine?.st === 1;
+    let title = "";
+    let sub = "";
+    if (!done) {
+      title = mine?.st === 2 ? "탑을 정복했어요!" : "쓰러졌어요…";
+      sub = "다른 사람들이 끝날 때까지 기다려요  ·  순위는 계속 바뀌어요";
+    } else if (rows.length < 2) {
+      title = mine?.st === 2 ? "탑을 정복했어요!" : "쓰러졌어요…";
+      sub = mine ? `${reach(mine)} 올랐어요` : "";
+    } else {
+      title = rank === 1 ? "경쟁에서 이겼어요!" : `${rank}위예요`;
+      sub = rank === 1 ? `${mine ? reach(mine) : ""} 가장 높이 올랐어요` : `${m.nameOf(rows[0].slot)}님이 ${reach(rows[0])} 가장 높이 올랐어요`;
+    }
+    return {
+      won: done ? rank === 1 && rows.length > 1 : mine?.st === 2,
+      title,
+      sub,
+      cols: ["도달", "버틴 시간", "처치"],
+      rows: rows.map((r, i) => ({
+        slot: r.slot,
+        name: m.nameOf(r.slot),
+        me: r.slot === m.slot,
+        rank: r.st === 3 ? "나감" : r.st === 0 ? `${i + 1}위…` : `${i + 1}위`,
+        tag: r.st === 0 ? "아직 오르는 중" : r.st === 3 ? "방을 나갔어요" : undefined,
+        vals: [place(r), r.st === 3 ? "-" : fmtTime(r.time), `${r.kills}마리`],
+      })),
+      cash: this.mpCash,
+      note: (fallen || mine?.st === 2 || done) && this.mpSave.race > 0 ? `내 경쟁 최고 기록  ${this.mpSave.race}층${this.mpNew ? "  ·  새 기록!" : ""}${this.mpSave.raceWins ? `  ·  경쟁 우승 ${this.mpSave.raceWins}번` : ""}` : "",
+      wait: !done,
+    };
+  }
+
+  // 대전: 우승자가 정해졌어요.
+  finishDuel(wins: Record<number, number>) {
+    const w = this.world;
+    const m = this.mp;
+    if (!m) return;
+    m.finished();
+    this.snd.stopMusic();
+    const list = [{ slot: m.slot, name: w.meName, hits: w.hero.kills }, ...w.allies.map((a) => ({ slot: a.slot, name: a.name, hits: a.kills }))]
+      .map((r) => ({ ...r, w: wins[r.slot] || 0 }))
+      .sort((a, b) => b.w - a.w || b.hits - a.hits || a.slot - b.slot);
+    const champ = list[0] && list[0].w > 0 ? list[0] : null;
+    const won = !!champ && champ.slot === m.slot;
+    if (!this.cheat) {
+      this.mpSave.duelPlayed++;
+      if (won) this.mpSave.duelWins++;
+      this.saveMp();
+    }
+    this.mpResult = {
+      won,
+      title: won ? "대전에서 우승했어요!" : champ ? `${champ.name}님이 우승했어요` : "승부가 나지 않았어요",
+      sub: list.length < 2 ? "다른 사람들이 모두 나갔어요" : `먼저 ${DUEL_WINS}판을 이기면 우승이에요`,
+      cols: ["승리", "적중"],
+      rows: list.map((r, i) => ({ slot: r.slot, name: r.name, me: r.slot === m.slot, rank: `${i + 1}위`, vals: [`${r.w}판`, `${r.hits}번`] })),
+      cash: 0,
+      note: `내 대전 기록  ${this.mpSave.duelWins}승 / ${this.mpSave.duelPlayed}번`,
+    };
+    this.lockT = 0.8;
+    this.scene = "mpend";
   }
 
   // 같이 하는 판은 카드·상인·가방을 열어도 시간이 흘러요. 연 사람만 그 자리에 멈추고 무적이에요.
@@ -1165,7 +1278,7 @@ export class Game {
       else w.input.aim = false;
       if (this.leaveAsk) w.input.slash = w.input.parry = false;
       w.update(dt * (w.slowT > 0 ? 0.45 : 1), !this.mp && this.gadgetOn("fast") ? FAST_MUL : 1);
-      this.snd.intensity = w.time < 60 ? 0 : w.time < 240 ? 1 : 2;
+      this.snd.intensity = w.duel ? (w.duel.ph === "fight" ? 2 : 1) : w.time < 60 ? 0 : w.time < 240 ? 1 : 2;
       if (w.state === "play" && w.pending > 0) { w.wantMarket = false; this.beginBless(); }
       else if (w.wantMarket) { w.wantMarket = false; if (w.state === "play" && !w.cine) this.openMarket(); }
       if (w.state !== "play") {
@@ -1212,7 +1325,8 @@ export class Game {
       const shake = calm || this.gadgetOn("calm") ? { x: 0, y: 0 } : this.fx.shakeOffset();
       this.renderer.draw(g, w, shake, this.t);
       this.renderer.postProcess(g, this.canvas, w, this.t);
-      if (cur === "play") {
+      if (cur === "play" && w.duel) drawDuelHud(this, g, this.t);
+      else if (cur === "play") {
         drawHud(this, g, !!w.cine);
         if (this.mp) drawMpHud(this, g);
         if (w.cine) drawCine(g, w.cine);
@@ -1223,7 +1337,10 @@ export class Game {
       else if (cur === "inv") drawInventory(this, g, this.t);
       else if (cur === "settings") { drawHud(this, g, true); drawSettings(this, g, this.t); }
       else if (cur === "clear") drawClear(this, g, this.t);
-      else if (cur === "mpend") drawMpEnd(this, g);
+      else if (cur === "mpend") {
+        if (this.mpResult?.wait && this.mp?.mode === "race") this.mpResult = this.raceResult(false);
+        drawMpEnd(this, g);
+      }
       else drawEnd(this, g, this.t, cur === "win");
     }
     if (this.scene !== "mpmenu") { this.nameField.hide(); this.codeField.hide(); }
@@ -1259,7 +1376,7 @@ export class Game {
     w.nextFloor();
     if (this.mp) {
       this.mpCash += this.gain.total;
-      this.mp.ready.clear();
+      if (this.mp.mode === "coop") this.mp.ready.clear();
     } else {
       this.runActive = true;
       this.saveRun();
@@ -1272,7 +1389,7 @@ export class Game {
   private finish() {
     const w = this.world;
     if (w.state === "cleared") { this.finishFloor(); return; }
-    if (this.mp) { this.finishMulti(); return; }
+    if (this.mp) { if (this.mp.mode === "race") this.finishRaceRun(); else this.finishMulti(); return; }
     const won = w.state === "won";
     const time = Math.min(w.time, WIN_TIME);
     this.record(w.floor, time, w.hero.kills);

@@ -291,6 +291,13 @@ export function drawClear(G: Game, g: G, t: number) {
   txt(g, "무기 상인에게 칼을, 마법 상인에게 패시브를 살 때 써요", cx - 230, 426, 15, "#9a92d8", "left", 600);
   txt(g, `다음은 ${c.next}층  ·  몬스터가 더 강해져요 (체력 +25%)`, cx, 468, 17, "#ffb0b8", "center", 800);
   const mp = G.mp;
+  if (mp && mp.mode === "race") {
+    const rk = mp.raceRank();
+    btn(G, g, cx - 270, 530, 330, 66, `${c.next}층으로 (Enter)`, () => G.nextFloorGo(), true, 26);
+    btn(G, g, cx + 76, 530, 194, 66, "나가기", () => G.mpLeave(), false, 21);
+    txt(g, `지금 ${rk.total}명 중 ${rk.rank}위  ·  각자 올라가요, 서로 기다리지 않아요`, cx, 626, 17, "#9fe8ff", "center", 800);
+    return;
+  }
   if (mp) {
     const r = mp.readyInfo();
     btn(G, g, cx - 270, 530, 330, 66, r.me ? "기다리는 중…" : `${c.next}층 준비 (Enter)`, () => G.nextFloorGo(), !r.me, 25, { disabled: r.me });

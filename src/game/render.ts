@@ -5,7 +5,7 @@ import { MATS, VENDOR_NAME, matIcon } from "./craft";
 import { ENEMIES } from "./data";
 import { outlined } from "./ui";
 import { ALLY_RGB, C, H, HERO_H, TAU, W, drawGlow, glow, hash2, mk, orb, rand } from "./util";
-import { bombPos, type Enemy, type World } from "./world";
+import { ARENA, DUEL_WINDUP, ZONE_START, bombPos, zoneScale, type Enemy, type World } from "./world";
 
 const CHUNK = 560;
 const KINDS: DecorKind[] = ["crystal", "mushroom", "stone", "pillar"];
@@ -71,6 +71,7 @@ export class Renderer {
     g.save();
     g.translate(W / 2 - camX, H / 2 - camY);
     const x0 = camX - W / 2 - 160, x1 = camX + W / 2 + 160, y0 = camY - H / 2 - 200, y1 = camY + H / 2 + 200;
+    if (w.duel) this.drawArena(g, w, t, camX, camY);
 
     const vis = this.vis;
     vis.length = 0;
@@ -201,7 +202,7 @@ export class Renderer {
 
     const others = this.others;
     others.length = 0;
-    for (let cx = Math.floor(x0 / CHUNK); cx <= Math.floor(x1 / CHUNK); cx++)
+    if (!w.duel) for (let cx = Math.floor(x0 / CHUNK); cx <= Math.floor(x1 / CHUNK); cx++)
       for (let cy = Math.floor(y0 / CHUNK); cy <= Math.floor(y1 / CHUNK); cy++) {
         const n = (hash2(cx, cy, 1) < 0.6 ? 1 : 0) + (hash2(cx, cy, 2) < 0.22 ? 1 : 0);
         for (let k = 0; k < n; k++) {
@@ -224,6 +225,7 @@ export class Renderer {
     while (oi < others.length) drawOther(others[oi++]);
     this.drawPlayer(g, w, t);
     if (w.allies.length) this.drawAllies(g, w, t);
+    if (w.dstrikes.length) this.drawDuelStrikes(g, w);
 
     g.globalCompositeOperation = "lighter";
     this.drawBlades(g, w, t);
@@ -270,6 +272,7 @@ export class Renderer {
       g.lineCap = "butt";
     }
     for (const ar of w.allyArcs) {
+      if (ar.t < 0) continue;
       const p = ar.t / ar.max;
       const k = 1 - p;
       const a0 = ar.a - ar.half;
@@ -320,6 +323,81 @@ export class Renderer {
     }
     g.globalAlpha = 1;
     g.globalCompositeOperation = "source-over";
+  }
+
+  // 서로 대전 경기장: 바깥은 어둡게, 테두리는 빛나게, 좁아지는 구역 밖은 붉게 칠해요.
+  drawArena(g: CanvasRenderingContext2D, w: World, t: number, camX: number, camY: number) {
+    const d = w.duel!;
+    const fight = d.ph === "fight";
+    const zs = fight ? zoneScale(d.ft) : 1;
+    const { cx, cy, a, b } = ARENA;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 6);
+    g.fillStyle = "rgba(4,1,16,.93)";
+    g.beginPath();
+    g.rect(camX - W, camY - H, W * 2, H * 2);
+    g.moveTo(cx + a, cy);
+    g.ellipse(cx, cy, a, b, 0, 0, TAU);
+    g.fill("evenodd");
+    if (zs < 0.999) {
+      g.fillStyle = `rgba(255,40,80,${0.15 + 0.08 * pulse})`;
+      g.beginPath();
+      g.moveTo(cx + a, cy);
+      g.ellipse(cx, cy, a, b, 0, 0, TAU);
+      g.moveTo(cx + a * zs, cy);
+      g.ellipse(cx, cy, a * zs, b * zs, 0, 0, TAU);
+      g.fill("evenodd");
+      g.strokeStyle = `rgba(255,120,150,${0.75 + 0.25 * pulse})`;
+      g.lineWidth = 4;
+      g.setLineDash([18, 10]);
+      g.beginPath();
+      g.ellipse(cx, cy, a * zs, b * zs, 0, 0, TAU);
+      g.stroke();
+      g.setLineDash([]);
+    }
+    const warn = fight && zs >= 0.999 && d.ft > ZONE_START - 5;
+    g.globalCompositeOperation = "lighter";
+    g.strokeStyle = warn ? `rgba(255,80,110,${0.3 + 0.3 * pulse})` : `rgba(${C.violet},.35)`;
+    g.lineWidth = 16;
+    g.beginPath();
+    g.ellipse(cx, cy, a + 4, b + 4, 0, 0, TAU);
+    g.stroke();
+    g.strokeStyle = warn ? `rgba(255,120,140,${0.7 + 0.3 * pulse})` : `rgba(${C.cyan},.85)`;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.ellipse(cx, cy, a, b, 0, 0, TAU);
+    g.stroke();
+    g.globalCompositeOperation = "source-over";
+  }
+
+  // 다른 사람이 칼을 휘두르는 순간, 맞는 자리가 붉게 미리 보여요.
+  drawDuelStrikes(g: CanvasRenderingContext2D, w: World) {
+    for (const s of w.dstrikes) {
+      const p = Math.min(1, Math.max(0, s.t / Math.max(0.01, s.max || DUEL_WINDUP)));
+      g.fillStyle = `rgba(255,70,100,${0.1 + 0.26 * p})`;
+      g.beginPath();
+      g.moveTo(s.x, s.y + 10);
+      g.arc(s.x, s.y + 10, s.R, s.a - s.half, s.a + s.half);
+      g.closePath();
+      g.fill();
+      g.strokeStyle = `rgba(255,150,165,${0.4 + 0.5 * p})`;
+      g.lineWidth = 2.5;
+      g.stroke();
+    }
+  }
+
+  // 패링당해서 굳은 모습이에요.
+  drawStun(g: CanvasRenderingContext2D, x: number, y: number, t: number) {
+    g.globalCompositeOperation = "lighter";
+    drawGlow(g, C.gold, x, y + 10, 90, 0.35);
+    g.globalCompositeOperation = "source-over";
+    g.strokeStyle = "rgba(255,226,122,.9)";
+    g.lineWidth = 3;
+    for (let i = 0; i < 3; i++) {
+      const a = t * 7 + (i * TAU) / 3;
+      g.beginPath();
+      g.arc(x + Math.cos(a) * 30, y - 58 + Math.sin(a) * 9, 6, 0, TAU);
+      g.stroke();
+    }
   }
 
   drawZones(g: CanvasRenderingContext2D, w: World, t: number) {
@@ -473,7 +551,7 @@ export class Renderer {
       g.stroke();
       if (w.down > 0) {
         this.drawHeroSprite(g, h.x, h.y + 62, h.face, 0.5, h.face * 1.25, 1, 0.9);
-        outlined(g, `${Math.ceil(w.down)}초`, h.x, h.y - 4, 24, `rgb(${mine})`, "center");
+        outlined(g, w.duel ? "탈락" : `${Math.ceil(w.down)}초`, h.x, h.y - 4, 24, `rgb(${mine})`, "center");
         return;
       }
     }
@@ -484,6 +562,15 @@ export class Renderer {
     const blink = h.inv > 0 && h.dashT <= 0 ? (Math.floor(t * 18) % 2 ? 0.35 : 0.9) : 1;
     this.drawHeroSprite(g, h.x, h.y + 50 + bob, h.face, blink, (h.vx / 235) * 0.06, sx, sy);
     if (mine) outlined(g, w.meName, h.x, h.y + 50 - HERO_H - 24, 18, `rgb(${mine})`, "center");
+    if (w.duel) {
+      const top = h.y + 50 - HERO_H - 12;
+      const hp = Math.max(0, Math.min(1, h.hp / Math.max(1, h.maxHp)));
+      g.fillStyle = "rgba(0,0,0,.65)";
+      g.fillRect(h.x - 30, top, 60, 7);
+      g.fillStyle = hp < 0.3 ? "#ff5a6a" : "#7affc8";
+      g.fillRect(h.x - 29, top + 1, 58 * hp, 5);
+      if (w.duel.stun > 0) this.drawStun(g, h.x, h.y, t);
+    }
     if (h.parryT > 0) {
       const mk = w.bag.maker;
       const k = Math.min(1, h.parryT / w.parryDur);
@@ -527,12 +614,13 @@ export class Renderer {
       g.stroke();
       if (down) {
         this.drawHeroSprite(g, a.x, a.y + 62, a.face, 0.5, a.face * 1.25, 1, 0.9);
-        outlined(g, `${Math.ceil(a.down)}초`, a.x, a.y - 4, 24, `rgb(${rgb})`, "center");
+        outlined(g, w.duel ? "탈락" : `${Math.ceil(a.down)}초`, a.x, a.y - 4, 24, `rgb(${rgb})`, "center");
       } else {
         const blink = a.inv && !a.dash ? (Math.floor(t * 18) % 2 ? 0.4 : 0.9) : 1;
         this.drawHeroSprite(g, a.x, a.y + 50 + bob, a.face, blink, (a.vx / 235) * 0.06, 1, 1);
       }
-      if (a.parry > 0) {
+      if (a.parry === 2) this.drawStun(g, a.x, a.y, t);
+      if (a.parry === 1) {
         const R = a.maker ? 130 : 70;
         g.globalCompositeOperation = "lighter";
         drawGlow(g, a.maker ? C.gold : C.white, a.x, a.y + 10, a.maker ? 210 : 120, 0.55);

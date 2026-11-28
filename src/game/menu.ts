@@ -39,7 +39,7 @@ export function drawTitle(G: Game, g: G, t: number) {
 
   if (G.menu === "main") {
     btn(G, g, x, 422, 420, 72, "스토리 모드", () => G.openStart(), true, 30, { sub: "혼자서 탑 10층에 도전해요" });
-    btn(G, g, x, 506, 420, 62, "멀티플레이", () => G.openMulti(), false, 25, { sub: "방 코드로 친구와 함께 · 최대 4명" });
+    btn(G, g, x, 506, 420, 62, "멀티플레이", () => G.openMulti(), false, 25, { sub: "협동 · 경쟁 · 대전  ·  방 코드로 최대 4명" });
     btn(G, g, x, 580, 420, 50, "설정", () => G.openSettings("title"), false, 21);
     if (G.best.floor > 0) txt(g, `스토리 최고 기록  ${G.best.floor}층 · ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치`, x, 660, 16, "#ffe27a", "left", 700);
     txt(g, "Enter 또는 Space 로 스토리 모드를 시작해요", x, 690, 15, "#9a92d8", "left", 600);
