@@ -1,12 +1,12 @@
 import { loadHero } from "./art";
 import { Sound } from "./audio";
-import { RECIPES, applyCraft, applySupply, craftCheck, makeOffers, supplyById, supplyCheck } from "./craft";
+import { MAT_IDS, MAT_MAX, applyCraft, applySupply, benchTotal, benchView, cleanBag, emptyMats, makeOffers, shieldById, supplyById, supplyCheck, swordBroken, type MatId, type Mats, type Recipe } from "./craft";
 import { Fx } from "./fx";
 import { Renderer } from "./render";
 import { drawSettings, drawTitle } from "./menu";
-import { FAST_MUL, PERKS, PERK_EFFECT, SWORDS, applyAllCode, gadgetById, perkById, swordById, type GadgetId, type Save } from "./shop";
+import { DEV_CASH, FAST_MUL, MAKER_SWORD, PERK_EFFECT, applyAllCode, gadgetById, perkById, swordById, type GadgetId, type Save } from "./shop";
 import { BLESS_TIME, STORY, drawBless, drawClear, drawFloorIntro, drawStory, slideReveal, type ClearInfo, type StoryKind, type StoryState } from "./story";
-import { drawInventory, drawMarket } from "./market";
+import { BENCH_RES, drawInventory, drawMarket } from "./market";
 import { drawCine, drawEnd, drawHud, drawLevelUp, drawPause } from "./ui";
 import { C, H, W, clamp } from "./util";
 import { FLOOR_INTRO, MAX_FLOOR, WIN_TIME, World, floorHpMul, isRunSave, type RunSave } from "./world";
@@ -50,6 +50,11 @@ export class Game {
   fullMsg = { text: "", t: 0 };
   invFrom: "play" | "pause" = "play";
   invTab = 0;
+  bench: Mats = emptyMats();
+  benchPop: Record<MatId, number> = { herb: 0, scrap: 0, cloth: 0, dust: 0 };
+  craftFlash = 0;
+  craftLast: { r: Recipe; sword?: string } | null = null;
+  clickShift = false;
   marketT = 0;
   shopMsg = { text: "", t: 0, ok: true };
   gadgetMsg = { id: "", text: "", t: 0, ok: true };
@@ -108,7 +113,7 @@ export class Game {
     on(canvas, "pointermove", (e: PointerEvent) => this.pointer(e));
     on(canvas, "pointerdown", (e: PointerEvent) => {
       this.pointer(e);
-      if (e.button === 0) this.clicked = true;
+      if (e.button === 0) { this.clicked = true; this.clickShift = e.shiftKey; }
       this.snd.init();
       if (this.scene !== "play") return;
       if (this.world.cine) this.skipCine();
@@ -177,6 +182,7 @@ export class Game {
   saveRun() {
     const w = this.world;
     if (!this.runActive || w.state !== "play") return false;
+    this.benchReturn();
     try {
       const snap = w.serialize();
       localStorage.setItem(RUN, JSON.stringify(snap, (_k, v) => (typeof v === "number" ? Math.round(v * 100) / 100 : v)));
@@ -230,17 +236,9 @@ export class Game {
   }
 
   reroll() {
-    if (this.lockT > 0 || this.world.swordPick) return;
+    if (this.lockT > 0) return;
     if (this.world.reroll()) this.sel = 0;
     else { this.snd.play("click"); this.rerollFail = 1.4; }
-  }
-
-  skipSword() {
-    if (this.lockT > 0) return;
-    this.world.skipSword();
-    if (this.world.pending <= 0) this.scene = "play";
-    else this.lockT = 0.5;
-    this.sel = 0;
   }
 
   skipCine() {
@@ -270,6 +268,7 @@ export class Game {
     this.armed = "";
     this.newBest = false;
     this.runActive = true;
+    this.bench = emptyMats();
     this.saveT = 0;
     this.lockT = 0;
     this.blessT = 0;
@@ -288,8 +287,10 @@ export class Game {
     const floor = clamp(Math.round(Number(this.q.get("floor") || 1)) || 1, 1, MAX_FLOOR);
     w.sword = swordById(this.q.get("sword") || this.inv.sword);
     w.perks = { ...this.inv.perks };
+    w.makerShield = !!this.inv.dev && !!this.inv.mshield;
     w.reset(Number(this.q.get("t") || 0), floor);
     this.syncVendors();
+    if (this.inv.dev) this.fillMats();
     if (this.q.get("w") === "all") w.hero.weapons = { bolt: 3, blades: 3, lightning: 3, meteor: 3, nova: 3 };
     if (this.q.has("god")) { w.hero.maxHp = w.hero.hp = 99999; }
     this.dropRun();
@@ -316,6 +317,7 @@ export class Game {
       return;
     }
     this.syncVendors();
+    if (this.inv.dev) this.fillMats();
     this.begin();
   }
 
@@ -367,12 +369,24 @@ export class Game {
     if (!c) return;
     this.codeText = "";
     if (c === "7325") {
-      const changed = applyAllCode(this.inv);
+      const first = !this.inv.dev;
+      applyAllCode(this.inv);
+      if (first) {
+        this.inv.sword = MAKER_SWORD.id;
+        this.inv.mshield = true;
+        const w = this.world;
+        if (this.runActive && w.state === "play") { w.sword = MAKER_SWORD; w.bag.maker = true; }
+        this.patchRun((s) => { s.sword = MAKER_SWORD.id; s.bag = { ...cleanBag(s.bag), maker: true }; });
+      }
+      this.fillMats();
       this.save();
       this.syncVendors();
       this.snd.play("level");
       this.codeOpen = false;
-      this.codeMsg = { text: changed ? `칼 ${SWORDS.length}종과 패시브 ${PERKS.length}종(최대 레벨)이 가방에 들어왔어요!` : "이미 모두 가지고 있어요", t: 5, ok: true };
+      this.codeMsg = {
+        text: first ? `제작자의 검·방패와 칼·패시브 전부, 재료 ${MAT_MAX}개씩, 캐시 ${DEV_CASH.toLocaleString("ko-KR")}를 받았어요!` : `캐시와 재료(${MAT_MAX}개씩)를 가득 채웠어요`,
+        t: 5, ok: true,
+      };
     } else {
       this.snd.play("click");
       this.codeMsg = { text: "알 수 없는 코드예요. 다시 확인해 주세요", t: 3, ok: false };
@@ -385,6 +399,19 @@ export class Game {
     else if (c === "Enter" || c === "NumpadEnter") { if (!e.repeat) this.submitCode(); }
     else if (c === "Backspace") { e.preventDefault(); this.codeText = this.codeText.slice(0, -1); this.codeMsg.t = 0; }
     else if (!e.repeat && !e.ctrlKey && !e.metaKey && /^[0-9A-Za-z]$/.test(e.key) && this.codeText.length < 12) { this.codeText += e.key.toUpperCase(); this.codeMsg.t = 0; }
+  }
+
+  private fillMats() {
+    for (const m of MAT_IDS) this.world.bag.mats[m] = MAT_MAX;
+  }
+
+  private patchRun(edit: (s: RunSave) => void) {
+    try {
+      const p = JSON.parse(localStorage.getItem(RUN) || "null");
+      if (!isRunSave(p)) return;
+      edit(p);
+      localStorage.setItem(RUN, JSON.stringify(p));
+    } catch { /* 저장이 없거나 깨졌으면 그대로 둬요 */ }
   }
 
   private syncVendors() {
@@ -419,7 +446,11 @@ export class Game {
     this.shopMsg.t = 0;
   }
 
-  closeInv() { this.scene = this.invFrom === "pause" ? "pause" : "play"; }
+  closeInv() {
+    this.benchReturn();
+    this.craftFlash = 0;
+    this.scene = this.invFrom === "pause" ? "pause" : "play";
+  }
 
   setInvTab(d: number) {
     this.invTab = (this.invTab + d + 3) % 3;
@@ -442,9 +473,11 @@ export class Game {
     if (o.kind === "supply") {
       const sp = supplyById(o.id);
       if (!sp) { o.bought = true; return; }
-      const why = supplyCheck(w.bag, sp);
+      const why = supplyCheck(w.bag, sp, this.inv.sword);
       if (why) { this.snd.play("click"); this.shopSay(why, false); return; }
-      msg = applySupply(w.bag, sp);
+      const done = applySupply(w.bag, sp, this.inv.sword);
+      if (done.sword && this.inv.sword === done.sword && w.sword.id !== done.sword) w.sword = swordById(done.sword);
+      msg = done.msg;
     } else if (o.kind === "sword") {
       const sw = swordById(o.id);
       if (!this.inv.swords.includes(sw.id)) this.inv.swords.push(sw.id);
@@ -465,20 +498,73 @@ export class Game {
     this.shopSay(msg);
   }
 
-  craft(id: string) {
-    const r = RECIPES.find((x) => x.id === id);
-    if (!r) return;
+  benchAdd(m: MatId, many = false) {
     const b = this.world.bag;
-    const why = craftCheck(b, r);
-    if (why) { this.snd.play("click"); this.shopSay(why, false); return; }
-    this.shopSay(applyCraft(b, r));
+    const n = Math.min(b.mats[m], many ? 5 : 1);
+    if (n <= 0) { this.snd.play("click"); return; }
+    b.mats[m] -= n;
+    this.bench[m] += n;
+    this.benchPop[m] = 0.3;
+    this.shopMsg.t = 0;
+    this.snd.play("click");
+  }
+
+  benchTake(m: MatId, many = false) {
+    const n = Math.min(this.bench[m], many ? 5 : 1);
+    if (n <= 0) return;
+    this.bench[m] -= n;
+    this.world.bag.mats[m] += n;
+    this.benchPop[m] = 0.3;
+    this.shopMsg.t = 0;
+  }
+
+  benchReturn() {
+    const b = this.world.bag;
+    for (const m of MAT_IDS) { b.mats[m] += this.bench[m]; this.bench[m] = 0; }
+  }
+
+  benchClear() {
+    if (!benchTotal(this.bench)) return;
+    for (const m of MAT_IDS) if (this.bench[m]) this.benchPop[m] = 0.3;
+    this.benchReturn();
+    this.shopMsg.t = 0;
+    this.snd.play("click");
+  }
+
+  benchCraft() {
+    if (!benchTotal(this.bench)) { this.snd.play("click"); this.shopSay("작업대가 비었어요. 가방의 재료를 눌러 올려요", false); return; }
+    const w = this.world;
+    const b = w.bag;
+    const v = benchView(b, this.bench, this.inv.sword);
+    if (!v.r) { this.snd.play("click"); this.shopSay("맞는 조합법이 없어요. 오른쪽 조합법을 보고 다시 올려 봐요", false); return; }
+    if (v.why) { this.snd.play("click"); this.shopSay(v.why, false); return; }
+    const done = applyCraft(b, v.r, this.inv.sword, v.k);
+    this.bench = emptyMats();
+    if (done.sword && this.inv.sword === done.sword && w.sword.id !== done.sword) w.sword = swordById(done.sword);
+    this.craftFlash = 0.9;
+    this.craftLast = { r: v.r, sword: done.sword };
+    this.ufx.ring(BENCH_RES[0], BENCH_RES[1], 8, 120, 0.5, v.r.rgb, 5);
+    this.ufx.burst(BENCH_RES[0], BENCH_RES[1], v.r.rgb, 30, 360, 0.8, 4);
+    this.ufx.burst(BENCH_RES[0], BENCH_RES[1], C.white, 10, 260, 0.5, 3, true);
+    this.shopSay(done.msg);
+    this.snd.play("level");
+  }
+
+  toggleMakerShield() {
+    if (!this.inv.dev) return;
+    const w = this.world;
+    w.bag.maker = !w.bag.maker;
+    this.inv.mshield = w.bag.maker;
+    this.save();
     this.snd.play("card");
+    this.shopSay(w.bag.maker ? "제작자의 방패를 들었어요. 닳지 않고 패링이 아주 길어요" : `${shieldById(w.bag.shield).name}로 바꿔 들었어요`);
   }
 
   equip(id: string) {
     const w = this.world;
     if (!this.inv.swords.includes(id) || (w.sword.id === id && this.inv.sword === id)) return;
     const sw = swordById(id);
+    if (swordBroken(w.bag, sw)) { this.snd.play("click"); this.shopSay(`${sw.name}은 부러졌어요. 작업대에서 쇠조각 3개로 고쳐요`, false); return; }
     this.inv.sword = id;
     w.sword = sw;
     w.hero.slashCd = 0;
@@ -646,11 +732,17 @@ export class Game {
         else if ((c === "ArrowDown" || c === "KeyS") && this.sel + 3 < n) this.sel += 3;
         break;
       }
-      case "inv":
+      case "inv": {
+        const mat = /^(Digit|Numpad)[1-4]$/.test(c) ? MAT_IDS[Number(c.slice(-1)) - 1] : null;
         if (c === "Escape" || c === "KeyI") this.closeInv();
         else if (c === "ArrowLeft" || c === "KeyA") this.setInvTab(-1);
         else if (c === "ArrowRight" || c === "KeyD") this.setInvTab(1);
+        else if (this.invTab !== 0) break;
+        else if (mat) { if (e.shiftKey) this.benchTake(mat); else this.benchAdd(mat); }
+        else if (c === "KeyC") this.benchClear();
+        else if (c === "Enter" || c === "NumpadEnter") this.benchCraft();
         break;
+      }
       case "story":
         if (c === "Escape") this.endStory();
         else if (ok) this.storyNext();
@@ -675,7 +767,6 @@ export class Game {
         else if (c === "ArrowLeft" || c === "KeyA") this.sel = (this.sel + 2) % 3;
         else if (c === "ArrowRight" || c === "KeyD") this.sel = (this.sel + 1) % 3;
         else if (c === "KeyR") this.reroll();
-        else if (c === "KeyC" && this.world.swordPick) this.skipSword();
         else if (c === "Enter" || c === "NumpadEnter") this.pickCard(this.sel);
         break;
       }
@@ -728,7 +819,7 @@ export class Game {
         if (edge(6)) this.world.input.bomb = true;
       }
     }
-    if (this.scene === "levelup" && edge(3)) { if (this.world.swordPick) this.skipSword(); else this.reroll(); }
+    if (this.scene === "levelup" && edge(3)) this.reroll();
     if (edge(0)) {
       if (this.scene === "title") { if (this.menu === "main") this.openStart(); else if (this.run) this.continueRun(); else this.newRun(); }
       else if (this.scene === "story") this.storyNext();
@@ -778,6 +869,8 @@ export class Game {
     }
     const pad = this.pad();
     this.ufx.update(dt);
+    if (this.craftFlash > 0) this.craftFlash -= dt;
+    for (const m of MAT_IDS) if (this.benchPop[m] > 0) this.benchPop[m] -= dt;
     if (this.lockT > 0) { this.lockT -= dt; this.clicked = false; }
     if (this.shopMsg.t > 0) this.shopMsg.t -= dt;
     if (this.gadgetMsg.t > 0) this.gadgetMsg.t -= dt;

@@ -37,7 +37,7 @@ export function spawnTable(t: number): [EnemyType, number][] {
 
 export interface Card {
   id: string;
-  kind: "weapon" | "passive" | "sword";
+  kind: "weapon" | "passive";
   name: string;
   max: number;
   rgb: string;

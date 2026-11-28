@@ -1,10 +1,10 @@
-import { MATS, MAT_IDS, MAT_MAX, itemIcon, matIcon, shieldById } from "./craft";
+import { MATS, MAT_IDS, MAT_MAX, effShield, itemIcon, matIcon, shieldBroken, swordLeft } from "./craft";
 import { cardById, cardDesc, isFinale, type Card } from "./data";
 import { FONT } from "./fx";
 import type { Game } from "./index";
-import { FAST_MUL, swordById, type Sword } from "./shop";
+import { FAST_MUL, type Sword } from "./shop";
 import { C, H, HERO_H, TAU, W, drawGlow, fmtTime, glow, mk } from "./util";
-import { MAX_FLOOR, PARRY_CD, WIN_TIME, type Cine } from "./world";
+import { MAX_FLOOR, WIN_TIME, type Cine } from "./world";
 
 type G = CanvasRenderingContext2D;
 
@@ -288,11 +288,20 @@ export function drawHud(G: Game, g: G, overlay = false) {
     g.fillRect(x, H - 31, 92 * (off ? 1 : Math.max(0, Math.min(1, frac))), 4);
   };
   chip("대시 Space", 126, dc);
-  chip(`${w.sword.name} 클릭`, 232, 1 - Math.max(0, h.slashCd) / w.sword.cd);
-  const sh = shieldById(w.bag.shield);
-  const broken = w.bag.dur <= 0;
-  chip(broken ? "방패 부서짐!" : "패링 우클릭", 338, h.parryT > 0 ? 1 : 1 - Math.max(0, h.parryCd) / PARRY_CD, broken);
-  pips(g, 338, H - 24, 92, sh.max, w.bag.dur, sh.rgb, w.bag.dur <= 2, t6(G));
+  chip(w.sword.name.length > 5 ? w.sword.name : `${w.sword.name} 클릭`, 232, 1 - Math.max(0, h.slashCd) / w.sword.cd);
+  const sh = effShield(w.bag);
+  const broken = shieldBroken(w.bag);
+  chip(broken ? "방패 부서짐!" : "패링 우클릭", 338, h.parryT > 0 ? 1 : 1 - Math.max(0, h.parryCd) / w.parryCdMax, broken);
+  if (w.bag.maker) pips(g, 338, H - 24, 92, 1, 1, sh.rgb, false, 0);
+  else pips(g, 338, H - 24, 92, sh.max, w.bag.dur, sh.rgb, w.bag.dur <= 2, t6(G));
+  if (w.sword.dur) {
+    const left = swordLeft(w.bag, w.sword);
+    const low = left <= w.sword.dur * 0.1;
+    g.fillStyle = "rgba(255,255,255,.16)";
+    g.fillRect(232, H - 24, 92, 7);
+    g.fillStyle = low ? `rgb(255,${Math.round(120 + 70 * t6(G))},100)` : `rgb(${w.sword.rgb})`;
+    g.fillRect(232, H - 24, 92 * (left / w.sword.dur), 7);
+  } else if (w.sword.maker) pips(g, 232, H - 24, 92, 1, 1, w.sword.rgb, false, 0);
 
   const room = 1062 - 8 - 478;
   const ids = Object.keys(h.weapons).concat(Object.keys(h.passives));
@@ -456,9 +465,8 @@ function card(G: Game, g: G, c: Card, i: number, x: number, y: number, w: number
   const hov = G.mx >= x && G.mx <= x + w && G.my >= y && G.my <= y + h;
   if (hov) G.sel = i;
   const sel = G.sel === i;
-  const sw = c.kind === "sword" ? swordById(c.id) : null;
-  const lv = sw || c.id === "heal" ? 0 : (c.kind === "weapon" ? G.world.hero.weapons : G.world.hero.passives)[c.id] || 0;
-  const fin = !sw && c.id !== "heal" && isFinale(c, lv);
+  const lv = c.id === "heal" ? 0 : (c.kind === "weapon" ? G.world.hero.weapons : G.world.hero.passives)[c.id] || 0;
+  const fin = c.id !== "heal" && isFinale(c, lv);
   const rgb = fin ? C.gold : c.rgb;
   const dy = sel ? -10 + Math.sin(t * 6) * 2 : 0;
   g.save();
@@ -481,8 +489,7 @@ function card(G: Game, g: G, c: Card, i: number, x: number, y: number, w: number
   g.globalCompositeOperation = "lighter";
   drawGlow(g, rgb, x + w / 2, y + 100, 80, sel ? 0.55 : 0.3);
   g.globalCompositeOperation = "source-over";
-  if (sw) swordIcon(g, sw, x + w / 2, y + 102, 116, t + i);
-  else icon(g, c.id, x + w / 2, y + 100, 74, fin ? "255,236,150" : c.rgb);
+  icon(g, c.id, x + w / 2, y + 100, 74, fin ? "255,236,150" : c.rgb);
   txt(g, String(i + 1), x + 18, y + 24, 20, "rgba(255,255,255,.55)", "left", 900);
   if (fin) {
     g.beginPath();
@@ -495,9 +502,9 @@ function card(G: Game, g: G, c: Card, i: number, x: number, y: number, w: number
     txt(g, "종결", x + w - 40, y + 26, 16, "#2a1604", "center", 900);
   }
   txt(g, fin ? c.finale!.name : c.name, x + w / 2, y + 180, 26, fin ? "#ffe9a0" : "#fff", "center", 900);
-  const tag = sw ? `피해 ${sw.dmg} · 간격 ${sw.cd.toFixed(2)}초` : c.id === "heal" ? "체력 회복" : fin ? `Lv.${lv} → Lv.${lv + 1}  ·  ${c.name} 종결!` : lv === 0 ? (c.kind === "weapon" ? "새로운 마법!" : "새로운 축복!") : `Lv.${lv} → Lv.${lv + 1}`;
-  txt(g, tag, x + w / 2, y + 212, fin ? 15 : 16, !sw && lv === 0 && c.id !== "heal" ? "#ffe27a" : `rgb(${rgb})`, "center", 800);
-  const desc = sw ? sw.desc : c.id === "heal" ? c.desc[0] : cardDesc(c, lv);
+  const tag = c.id === "heal" ? "체력 회복" : fin ? `Lv.${lv} → Lv.${lv + 1}  ·  ${c.name} 종결!` : lv === 0 ? (c.kind === "weapon" ? "새로운 마법!" : "새로운 축복!") : `Lv.${lv} → Lv.${lv + 1}`;
+  txt(g, tag, x + w / 2, y + 212, fin ? 15 : 16, lv === 0 && c.id !== "heal" ? "#ffe27a" : `rgb(${rgb})`, "center", 800);
+  const desc = c.id === "heal" ? c.desc[0] : cardDesc(c, lv);
   wrapText(g, desc, x + w / 2, y + 258, w - 40, 22, 17);
   g.restore();
   if (hov && G.clicked) { G.clicked = false; G.pickCard(i); }
@@ -519,28 +526,22 @@ function wrapText(g: G, s: string, x: number, y: number, maxW: number, lh: numbe
 
 export function drawLevelUp(G: Game, g: G, t: number) {
   const w = G.world;
-  const sword = w.swordPick;
   g.fillStyle = "rgba(4,2,20,.8)";
   g.fillRect(0, 0, W, H);
   drawHeroPortrait(G, g, 214, 596, 470, t);
-  outlined(g, sword ? "새 칼을 골라요!" : "정령의 축복", 810, 96, 56, sword ? "#ffd0a0" : "#ffe27a");
-  txt(g, sword ? "이번 판 동안 쓸 칼이에요  ·  1 2 3 또는 ← → Enter" : "레벨 업! 마음에 드는 힘을 하나 골라요  ·  1 2 3 또는 ← → Enter", 810, 150, 17, "#c9c2ff", "center", 600);
+  outlined(g, "정령의 축복", 810, 96, 56, "#ffe27a");
+  txt(g, "레벨 업! 마음에 드는 힘을 하나 골라요  ·  1 2 3 또는 ← → Enter", 810, 150, 17, "#c9c2ff", "center", 600);
   const cw = 262, gap = 22, x0 = 810 - (cw * 3 + gap * 2) / 2;
   w.choices.forEach((c, i) => card(G, g, c, i, x0 + i * (cw + gap), 190, cw, 340, t));
   if (G.lockT > 0) {
     g.fillStyle = `rgba(4,2,20,${0.6 * Math.min(1, G.lockT / 0.6)})`;
     g.fillRect(x0 - 40, 150, cw * 3 + gap * 2 + 80, 410);
   }
-  if (sword) {
-    btn(G, g, 810 - 160, 560, 320, 54, "지금 칼 그대로 쓰기 (C)", () => G.skipSword(), false, 20);
-    txt(g, `지금 든 칼  ${w.sword.name}`, 810, 636, 18, "#ffe27a", "center", 800);
-  } else {
-    const cost = w.rerollCost;
-    const can = w.hero.cash >= cost;
-    btn(G, g, 810 - 160, 560, 320, 54, `다시 뽑기 (R) · 캐시 ${cost}`, () => G.reroll(), can, 20);
-    if (G.rerollFail > 0) txt(g, "캐시가 모자라요", 810, 636, 18, "#ff8aa0", "center", 800);
-    else txt(g, `보유 캐시 ${w.hero.cash}`, 810, 636, 18, "#ffe27a", "center", 800);
-  }
+  const cost = w.rerollCost;
+  const can = w.hero.cash >= cost;
+  btn(G, g, 810 - 160, 560, 320, 54, `다시 뽑기 (R) · 캐시 ${cost}`, () => G.reroll(), can, 20);
+  if (G.rerollFail > 0) txt(g, "캐시가 모자라요", 810, 636, 18, "#ff8aa0", "center", 800);
+  else txt(g, `보유 캐시 ${w.hero.cash}`, 810, 636, 18, "#ffe27a", "center", 800);
   if (w.pending > 1) txt(g, `남은 선택 ${w.pending - 1}번`, 810, 672, 18, "#ffe27a", "center", 800);
 }
 

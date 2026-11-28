@@ -1,4 +1,3 @@
-import type { Card } from "./data";
 import { C } from "./util";
 
 export interface Sword {
@@ -18,21 +17,31 @@ export interface Sword {
   slow?: number;
   chain?: number;
   steal?: number;
+  dur?: number;
+  maker?: boolean;
 }
 
 export const SWORDS: Sword[] = [
-  { id: "wood", name: "나무검", price: 0, dmg: 1, cd: 0.42, range: 140, half: 1.0, knock: 0.7, rgb: "230,200,150", blade: "#c89a5a", desc: "기본 검이에요. 피해 1, 가볍게 밀쳐내요" },
-  { id: "iron", name: "철검", price: 60, dmg: 2, cd: 0.4, range: 150, half: 1.05, knock: 1, rgb: C.cyan, blade: "#cfe6f2", desc: "단단한 검이에요. 피해 2, 조금 더 빨라요" },
-  { id: "fire", name: "불의 검", price: 150, dmg: 1, cd: 0.42, range: 150, half: 1.05, knock: 0.8, rgb: C.fire, blade: "#ff9a4a", desc: "베인 적이 4초 동안 불타요. 초당 3 화상 피해", burn: { dps: 3, dur: 4 } },
-  { id: "ice", name: "서리 검", price: 150, dmg: 1, cd: 0.4, range: 150, half: 1.05, knock: 0.8, rgb: C.ice, blade: "#a8e6ff", desc: "베인 적이 2.5초 동안 느려져요", slow: 2.5 },
-  { id: "poison", name: "독 송곳", price: 200, dmg: 1, cd: 0.3, range: 135, half: 0.9, knock: 0.5, rgb: C.green, blade: "#8ef0a0", desc: "아주 빨라요. 베인 적이 6초 동안 초당 2 중독 피해", poison: { dps: 2, dur: 6 } },
-  { id: "thunder", name: "번개 검", price: 280, dmg: 2, cd: 0.45, range: 155, half: 1.05, knock: 0.9, rgb: C.gold, blade: "#fff08a", desc: "맞은 적 곁의 적 2마리에게 번개가 튀어요", chain: 2 },
-  { id: "vampire", name: "흡혈검", price: 380, dmg: 2, cd: 0.42, range: 150, half: 1.05, knock: 0.8, rgb: C.red, blade: "#ff7a90", desc: "적을 벨 때마다 체력을 0.6 회복해요", steal: 0.6 },
-  { id: "great", name: "거대 대검", price: 520, dmg: 2, cd: 0.78, range: 215, half: 1.45, knock: 2, rgb: C.pink, blade: "#d9b8ff", desc: "느리지만 아주 넓게 베고 멀리 날려 보내요" },
-  { id: "moon", name: "달무리 검", price: 1500, dmg: 12, cd: 0.38, range: 200, half: 1.45, knock: 1.4, rgb: C.violet, blade: "#e6dcff", desc: "가장 강한 전설의 검. 피해 12에 화상까지 입혀요", burn: { dps: 5, dur: 3 } },
+  { id: "wood", name: "나무검", price: 0, dmg: 1, cd: 0.42, range: 140, half: 1.0, knock: 0.7, rgb: "230,200,150", blade: "#c89a5a", desc: "기본 검이에요. 피해 1, 가볍게 밀쳐내요. 부러지지 않아요" },
+  { id: "iron", name: "철검", price: 60, dmg: 2, cd: 0.4, range: 150, half: 1.05, knock: 1, rgb: C.cyan, blade: "#cfe6f2", desc: "단단한 검이에요. 피해 2, 조금 더 빨라요", dur: 400 },
+  { id: "fire", name: "불의 검", price: 150, dmg: 1, cd: 0.42, range: 150, half: 1.05, knock: 0.8, rgb: C.fire, blade: "#ff9a4a", desc: "베인 적이 4초 동안 불타요. 초당 3 화상 피해", burn: { dps: 3, dur: 4 }, dur: 380 },
+  { id: "ice", name: "서리 검", price: 150, dmg: 1, cd: 0.4, range: 150, half: 1.05, knock: 0.8, rgb: C.ice, blade: "#a8e6ff", desc: "베인 적이 2.5초 동안 느려져요", slow: 2.5, dur: 400 },
+  { id: "poison", name: "독 송곳", price: 200, dmg: 1, cd: 0.3, range: 135, half: 0.9, knock: 0.5, rgb: C.green, blade: "#8ef0a0", desc: "아주 빨라요. 베인 적이 6초 동안 초당 2 중독 피해", poison: { dps: 2, dur: 6 }, dur: 520 },
+  { id: "thunder", name: "번개 검", price: 280, dmg: 2, cd: 0.45, range: 155, half: 1.05, knock: 0.9, rgb: C.gold, blade: "#fff08a", desc: "맞은 적 곁의 적 2마리에게 번개가 튀어요", chain: 2, dur: 360 },
+  { id: "vampire", name: "흡혈검", price: 380, dmg: 2, cd: 0.42, range: 150, half: 1.05, knock: 0.8, rgb: C.red, blade: "#ff7a90", desc: "적을 벨 때마다 체력을 0.6 회복해요", steal: 0.6, dur: 380 },
+  { id: "great", name: "거대 대검", price: 520, dmg: 2, cd: 0.78, range: 215, half: 1.45, knock: 2, rgb: C.pink, blade: "#d9b8ff", desc: "느리지만 아주 넓게 베고 멀리 날려 보내요", dur: 200 },
+  { id: "moon", name: "달무리 검", price: 1500, dmg: 12, cd: 0.38, range: 200, half: 1.45, knock: 1.4, rgb: C.violet, blade: "#e6dcff", desc: "가장 강한 전설의 검. 피해 12에 화상까지 입혀요", burn: { dps: 5, dur: 3 }, dur: 600 },
 ];
 
-export const swordById = (id: string) => SWORDS.find((s) => s.id === id) || SWORDS[0];
+// 7325 코드로만 나오는 제작자 전용 칼이에요. 부러지지 않고 가게에서는 팔지 않아요.
+export const MAKER_SWORD: Sword = {
+  id: "maker", name: "제작자의 검", price: 0, dmg: 80, cd: 0.16, range: 330, half: 2.4, knock: 2.2, rgb: C.gold, blade: "#fff3b8",
+  desc: "제작자 전용 사기 검이에요. 부러지지 않고, 아주 넓게 아주 세게 베요", burn: { dps: 12, dur: 3 }, chain: 5, steal: 1, maker: true,
+};
+
+export const findSword = (id: string) => SWORDS.find((s) => s.id === id) || (id === MAKER_SWORD.id ? MAKER_SWORD : undefined);
+
+export const swordById = (id: string) => findSword(id) || SWORDS[0];
 
 export interface Perk {
   id: string;
@@ -65,6 +74,8 @@ export interface Save {
   sword: string;
   perks: Record<string, number>;
   buys: string[];
+  dev?: boolean;
+  mshield?: boolean;
 }
 
 // 설정에서 캐시로 한 번 사 두면, 설정(또는 단축키)에서 켜고 끌 수 있는 편의 기능이에요.
@@ -96,33 +107,13 @@ export const PERK_EFFECT: Record<string, (lv: number) => string> = {
 
 export const perkById = (id: string) => PERKS.find((p) => p.id === id);
 
-// 코드로 얻는 전부: 칼 9종, 패시브 11종 최대 레벨
+// 코드로 얻는 전부: 칼 9종과 제작자의 검, 패시브 11종 최대 레벨, 캐시 99,999까지
+export const DEV_CASH = 99999;
 export function applyAllCode(inv: Save): boolean {
   let changed = false;
-  for (const sw of SWORDS) if (!inv.swords.includes(sw.id)) { inv.swords.push(sw.id); changed = true; }
+  for (const sw of [...SWORDS, MAKER_SWORD]) if (!inv.swords.includes(sw.id)) { inv.swords.push(sw.id); changed = true; }
   for (const p of PERKS) if ((inv.perks[p.id] || 0) < p.max) { inv.perks[p.id] = p.max; changed = true; }
+  if (!inv.dev) { inv.dev = true; changed = true; }
+  if (inv.bank < DEV_CASH) { inv.bank = DEV_CASH; changed = true; }
   return changed;
 }
-
-export const SWORD_TIERS: string[][] = [[], ["iron", "fire", "ice", "poison"], ["thunder", "vampire", "great"], ["moon"]];
-
-const shuffle = <T,>(a: T[]) => {
-  const b = [...a];
-  for (let i = b.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [b[i], b[j]] = [b[j], b[i]];
-  }
-  return b;
-};
-
-// 단계(1~3)에 맞는 칼 3자루. 지금 든 칼은 빼고 보여 줘요.
-export function swordChoices(tier: number, cur: string): Sword[] {
-  const t = Math.min(3, Math.max(1, tier));
-  let ids = t === 3 ? ["moon", ...shuffle(SWORD_TIERS[2]).slice(0, 2)] : shuffle(SWORD_TIERS[t]);
-  ids = ids.filter((id) => id !== cur).slice(0, 3);
-  for (let k = t - 1; ids.length < 3 && k >= 1; k--)
-    for (const id of shuffle(SWORD_TIERS[k])) if (ids.length < 3 && id !== cur && !ids.includes(id)) ids.push(id);
-  return ids.map(swordById);
-}
-
-export const swordCard = (sw: Sword): Card => ({ id: sw.id, kind: "sword", name: sw.name, max: 1, rgb: sw.rgb, desc: [sw.desc] });

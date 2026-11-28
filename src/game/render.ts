@@ -446,18 +446,20 @@ export class Renderer {
     const blink = h.inv > 0 && h.dashT <= 0 ? (Math.floor(t * 18) % 2 ? 0.35 : 0.9) : 1;
     this.drawHeroSprite(g, h.x, h.y + 50 + bob, h.face, blink, (h.vx / 235) * 0.06, sx, sy);
     if (h.parryT > 0) {
-      const k = h.parryT / 0.28;
+      const mk = w.bag.maker;
+      const k = Math.min(1, h.parryT / w.parryDur);
+      const R = mk ? 130 : 70;
       g.globalCompositeOperation = "lighter";
-      drawGlow(g, C.white, h.x, h.y + 10, 120, 0.5 * k + 0.2);
-      g.strokeStyle = `rgba(${C.cyan},${0.5 + 0.5 * k})`;
+      drawGlow(g, mk ? C.gold : C.white, h.x, h.y + 10, mk ? 210 : 120, 0.5 * k + 0.2);
+      g.strokeStyle = `rgba(${mk ? C.gold : C.cyan},${0.5 + 0.5 * k})`;
       g.lineWidth = 5;
       g.beginPath();
-      g.arc(h.x, h.y + 10, 70 + (1 - k) * 28, 0, TAU);
+      g.arc(h.x, h.y + 10, R + (1 - k) * 28, 0, TAU);
       g.stroke();
       g.strokeStyle = `rgba(255,255,255,${k})`;
       g.lineWidth = 2;
       g.beginPath();
-      g.arc(h.x, h.y + 10, 60 + (1 - k) * 28, 0, TAU);
+      g.arc(h.x, h.y + 10, R - 10 + (1 - k) * 28, 0, TAU);
       g.stroke();
       g.globalCompositeOperation = "source-over";
     }

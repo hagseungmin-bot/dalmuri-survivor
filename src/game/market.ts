@@ -1,9 +1,9 @@
 import { npcArt } from "./art_npc";
-import { ITEM_MAX, MATS, MAT_IDS, MAT_MAX, RECIPES, VENDOR_NAME, craftCheck, itemIcon, matIcon, shieldById, shieldIcon, supplyById, type Offer, type Recipe, type VendorKind } from "./craft";
+import { ITEM_MAX, MATS, MAT_IDS, MAT_MAX, RECIPES, VENDOR_NAME, anyShield, benchTotal, benchView, itemIcon, matIcon, nearRecipe, shieldBroken, shieldIcon, supplyById, swordBroken, swordLeft, swordRepairTarget, type MatId, type Offer, type Recipe, type VendorKind } from "./craft";
 import { CARDS } from "./data";
 import { FONT } from "./fx";
 import type { Game } from "./index";
-import { PERKS, PERK_EFFECT, SWORDS, perkById, swordById } from "./shop";
+import { MAKER_SWORD, PERKS, PERK_EFFECT, SWORDS, perkById, swordById } from "./shop";
 import { ground, moon, sky, tower } from "./story";
 import { btn, icon, outlined, panel, swordIcon, txt } from "./ui";
 import { C, H, TAU, W, clamp, drawGlow, hash2, rand } from "./util";
@@ -313,12 +313,16 @@ function offerFront(G: Game, g: G, o: Offer, i: number, x: number, y: number, t:
   g.globalCompositeOperation = "source-over";
   if (sw) swordIcon(g, sw, x + 72, y + 92, 104, t + i);
   else if (pk) icon(g, pk.id, x + 72, y + 92, 62, "255,255,255");
-  else if (sp) { if (sp.icon === "potion" || sp.icon === "bomb" || sp.icon === "repair") itemIcon(g, sp.icon, x + 72, y + 92, 70); else matIcon(g, sp.icon, x + 72, y + 92, 70, Math.sin(t * 2 + i) * 2); }
+  else if (sp) {
+    if (sp.icon === "potion" || sp.icon === "bomb" || sp.icon === "repair") itemIcon(g, sp.icon, x + 72, y + 92, 70);
+    else if (sp.icon === "sword") swordIcon(g, swordById("iron"), x + 72, y + 92, 84, t + i);
+    else matIcon(g, sp.icon, x + 72, y + 92, 70, Math.sin(t * 2 + i) * 2);
+  }
   txt(g, String(i + 1), x + 18, y + 26, 18, "rgba(255,255,255,.5)", "left", 900);
   const name = sw ? sw.name : pk ? pk.name : sp ? sp.name : "";
   txt(g, name, x + 138, y + 40, 25, "#fff", "left", 900);
   const lv = o.lv ?? 0;
-  txt(g, sw ? `피해 ${sw.dmg} · 간격 ${sw.cd.toFixed(2)}초` : sp ? "이번 판에 바로 써요" : `Lv.${lv} → Lv.${lv + 1}`, x + 138, y + 68, 15, `rgb(${rgb})`, "left", 800);
+  txt(g, sw ? `피해 ${sw.dmg} · 간격 ${sw.cd.toFixed(2)}초 · 내구 ${sw.dur ?? "∞"}` : sp ? "이번 판에 바로 써요" : `Lv.${lv} → Lv.${lv + 1}`, x + 138, y + 68, 15, `rgb(${rgb})`, "left", 800);
   const lines = wrap(g, sw ? sw.desc : pk ? pk.desc : sp ? sp.desc : "", w - 156, 14);
   lines.slice(0, 3).forEach((l, k) => txt(g, l, x + 138, y + 94 + k * 20, 14, "#d8d2ff", "left", 500));
   if (pk && pk.max > 1 && lines.length < 3) txt(g, `합계 ${PERK_EFFECT[pk.id](lv + 1)}`, x + 138, y + 94 + lines.length * 20, 14, "#9fe8ff", "left", 700);
@@ -398,72 +402,160 @@ export function drawMarket(G: Game, g: G, t: number) {
 
 // ───────────────────────── 가방 ─────────────────────────
 
-const TABS = ["가방과 제작", "칼", "마법·패시브"];
+const TABS = ["가방과 작업대", "칼", "마법·패시브"];
 
-const SHORT_WHY = (why: string) =>
-  why.includes("모자라") ? "재료 부족" : why.includes("이미") ? "이미 새것" : why.includes("더 좋은") ? "더 좋은 방패 중" : why.includes("멀쩡") ? "멀쩡해요" : "가득 찼어요";
+// 작업대 결과 칸의 가운데예요(조합할 때 반짝임이 여기서 터져요)
+export const BENCH_RES: [number, number] = [1134, 278];
+
+function fit(g: G, s: string, maxW: number, size: number, weight = 500) {
+  g.font = `${weight} ${size}px ${FONT}`;
+  if (g.measureText(s).width <= maxW) return s;
+  let t = s;
+  while (t.length > 1 && g.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
+  return `${t}…`;
+}
 
 function recipeIcon(g: G, r: Recipe, x: number, y: number, s: number) {
   if (r.kind === "shield") shieldIcon(g, r.shield!, x, y, s);
+  else if (r.kind === "sword") swordIcon(g, swordById("iron"), x, y, s * 0.92, 0);
   else itemIcon(g, r.kind as "repair" | "potion" | "bomb", x, y, s);
 }
 
-function bagTab(G: Game, g: G) {
-  const w = G.world;
-  const b = w.bag;
-  const sh = shieldById(b.shield);
-  const broken = b.dur <= 0;
-
-  panel(g, 60, 156, 500, 534, C.violet, 0.82);
-  txt(g, "가방", 86, 190, 20, "#b9b0ff", "left", 800);
-  txt(g, `재료는 종류마다 ${MAT_MAX}개까지`, 538, 190, 14, "#8f87c8", "right", 600);
-  MAT_IDS.forEach((id, k) => {
-    const m = MATS[id];
-    const n = b.mats[id];
-    const x = 76 + k * 118, y = 210;
-    g.beginPath();
-    g.roundRect(x, y, 110, 112, 12);
-    g.fillStyle = "rgba(30,20,70,.7)";
-    g.fill();
-    g.strokeStyle = n > 0 ? `rgba(${m.rgb},.6)` : "rgba(150,130,220,.2)";
-    g.lineWidth = 1.5;
-    g.stroke();
-    g.save();
-    g.globalAlpha = n > 0 ? 1 : 0.4;
-    g.globalCompositeOperation = "lighter";
-    drawGlow(g, m.rgb, x + 55, y + 38, 38, n > 0 ? 0.4 : 0.12);
-    g.globalCompositeOperation = "source-over";
-    matIcon(g, id, x + 55, y + 38, 46);
-    g.restore();
-    txt(g, m.name, x + 55, y + 74, 15, n > 0 ? "#fff" : "#8a82b8", "center", 800);
-    txt(g, String(n), x + 55, y + 96, 22, n >= MAT_MAX ? "#ffe27a" : n > 0 ? "#fff" : "#6a62a0", "center", 900);
-  });
-
-  txt(g, "방패", 86, 350, 16, "#b9b0ff", "left", 800);
+function matBox(G: Game, g: G, id: MatId, k: number) {
+  const n = G.world.bag.mats[id];
+  const m = MATS[id];
+  const x = 76 + k * 118, y = 206, w = 110, h = 100;
+  const hov = inside(G, x, y, w, h);
   g.beginPath();
-  g.roundRect(76, 364, 468, 128, 12);
-  g.fillStyle = broken ? "rgba(90,20,40,.45)" : "rgba(30,20,70,.7)";
+  g.roundRect(x, y, w, h, 12);
+  g.fillStyle = hov && n > 0 ? "rgba(70,52,150,.85)" : "rgba(30,20,70,.7)";
   g.fill();
-  g.strokeStyle = broken ? "rgba(255,110,130,.7)" : `rgba(${sh.rgb},.6)`;
+  g.strokeStyle = n > 0 ? `rgba(${m.rgb},${hov ? 1 : 0.6})` : "rgba(150,130,220,.2)";
+  g.lineWidth = hov && n > 0 ? 2.4 : 1.5;
+  g.stroke();
+  g.save();
+  g.globalAlpha = n > 0 ? 1 : 0.4;
+  g.globalCompositeOperation = "lighter";
+  drawGlow(g, m.rgb, x + 55, y + 34, 36, n > 0 ? 0.4 : 0.12);
+  g.globalCompositeOperation = "source-over";
+  matIcon(g, id, x + 55, y + 34, 44);
+  g.restore();
+  txt(g, String(k + 1), x + 12, y + 14, 12, "rgba(255,255,255,.45)", "left", 900);
+  txt(g, m.name, x + 55, y + 66, 15, n > 0 ? "#fff" : "#8a82b8", "center", 800);
+  txt(g, String(n), x + 55, y + 86, 20, n >= MAT_MAX ? "#ffe27a" : n > 0 ? "#fff" : "#6a62a0", "center", 900);
+  if (hov) {
+    G.cursor = n > 0 ? "pointer" : "not-allowed";
+    if (G.clicked) { G.clicked = false; G.benchAdd(id, G.clickShift); }
+  }
+}
+
+function benchSlot(G: Game, g: G, id: MatId, k: number, t: number) {
+  const m = MATS[id];
+  const n = G.bench[id];
+  const x = 622 + k * 104, y = 224, w = 96, h = 108;
+  const hov = n > 0 && inside(G, x, y, w, h);
+  const pop = Math.max(0, G.benchPop[id]) / 0.3;
+  g.save();
+  g.translate(x + w / 2, y + h / 2);
+  g.scale(1 + 0.1 * pop, 1 + 0.1 * pop);
+  g.translate(-(x + w / 2), -(y + h / 2));
+  g.beginPath();
+  g.roundRect(x, y, w, h, 12);
+  g.fillStyle = n > 0 ? (hov ? "rgba(78,56,164,.95)" : "rgba(58,40,120,.9)") : "rgba(14,8,40,.7)";
+  g.fill();
+  g.strokeStyle = n > 0 ? `rgba(${m.rgb},${hov ? 1 : 0.75})` : "rgba(150,130,220,.28)";
+  g.lineWidth = n > 0 ? 2.2 : 1.4;
+  if (!n) g.setLineDash([5, 5]);
+  g.stroke();
+  g.setLineDash([]);
+  g.save();
+  g.globalAlpha = n > 0 ? 1 : 0.2;
+  if (n > 0) {
+    g.globalCompositeOperation = "lighter";
+    drawGlow(g, m.rgb, x + w / 2, y + 44, 40, 0.4);
+    g.globalCompositeOperation = "source-over";
+  }
+  matIcon(g, id, x + w / 2, y + 44, 50, n > 0 ? Math.sin(t * 2.4 + k) * 1.5 : 0);
+  g.restore();
+  txt(g, m.name, x + w / 2, y + 86, 14, n > 0 ? "#fff" : "#6a62a0", "center", 800);
+  if (n > 0) {
+    g.beginPath();
+    g.arc(x + w - 14, y + 16, 14, 0, TAU);
+    g.fillStyle = "#ffd24a";
+    g.fill();
+    txt(g, String(n), x + w - 14, y + 17, 15, "#2a1604", "center", 900);
+  }
+  g.restore();
+  if (hov) {
+    G.cursor = "pointer";
+    if (G.clicked) { G.clicked = false; G.benchTake(id, G.clickShift); }
+  }
+}
+
+function equipBox(g: G, x: number, y: number, w: number, h: number, rgb: string, bad = false) {
+  g.beginPath();
+  g.roundRect(x, y, w, h, 12);
+  g.fillStyle = bad ? "rgba(90,20,40,.45)" : "rgba(30,20,70,.7)";
+  g.fill();
+  g.strokeStyle = bad ? "rgba(255,110,130,.7)" : `rgba(${rgb},.6)`;
   g.lineWidth = 1.5;
   g.stroke();
-  g.globalCompositeOperation = "lighter";
-  drawGlow(g, sh.rgb, 138, 428, 60, broken ? 0.12 : 0.4);
-  g.globalCompositeOperation = "source-over";
-  shieldIcon(g, sh.id, 138, 428, 78, broken);
-  txt(g, sh.name, 196, 392, 24, "#fff", "left", 900);
-  txt(g, broken ? "부서졌어요!" : `내구도 ${b.dur} / ${sh.max}`, 528, 392, 18, broken ? "#ff8aa0" : b.dur <= 2 ? "#ffd27a" : "#9fe8ff", "right", 900);
-  pipRow(g, 196, 410, 332, sh.max, b.dur, sh.rgb, b.dur <= 2);
-  txt(g, broken ? "오른쪽 제작에서 새로 만들거나 고쳐요" : "패링에 성공할 때마다 1씩 닳아요", 196, 446, 14, broken ? "#ffb0b8" : "#c9c2ff", "left", 600);
-  txt(g, sh.desc, 196, 470, 13, "#9a92d8", "left", 500);
+}
 
-  txt(g, "소모품", 86, 520, 16, "#b9b0ff", "left", 800);
+function bagTab(G: Game, g: G, t: number) {
+  const w = G.world;
+  const b = w.bag;
+  const sh = anyShield(b.maker ? "maker" : b.shield);
+  const broken = shieldBroken(b);
+  const cur = w.sword;
+  const view = benchView(b, G.bench, G.inv.sword);
+
+  // ── 가방(왼쪽) ──
+  panel(g, 60, 156, 500, 534, C.violet, 0.82);
+  txt(g, "가방", 86, 190, 20, "#b9b0ff", "left", 800);
+  txt(g, "재료를 눌러 작업대에 올려요 (Shift: 5개)", 538, 190, 13, "#8f87c8", "right", 600);
+  MAT_IDS.forEach((id, k) => matBox(G, g, id, k));
+
+  txt(g, "장비", 86, 330, 16, "#b9b0ff", "left", 800);
+  equipBox(g, 76, 344, 468, 90, b.maker ? C.gold : sh.rgb, broken);
+  g.globalCompositeOperation = "lighter";
+  drawGlow(g, sh.rgb, 126, 389, 54, broken ? 0.12 : 0.4);
+  g.globalCompositeOperation = "source-over";
+  shieldIcon(g, sh.id, 126, 389, 68, broken);
+  txt(g, sh.name, 176, 364, 21, "#fff", "left", 900);
+  if (b.maker) {
+    g.beginPath();
+    g.roundRect(176, 380, 220, 12, 4);
+    g.fillStyle = `rgb(${C.gold})`;
+    g.fill();
+    txt(g, "닳지 않아요", 536, 389, 15, "#ffe27a", "right", 900);
+  } else {
+    pipRow(g, 176, 380, 220, sh.max, b.dur, sh.rgb, b.dur <= 2);
+    txt(g, broken ? "부서졌어요!" : `내구도 ${b.dur} / ${sh.max}`, 536, 389, 15, broken ? "#ff8aa0" : b.dur <= 2 ? "#ffd27a" : "#9fe8ff", "right", 900);
+  }
+  txt(g, b.maker ? "패링이 아주 길고 주변을 크게 날려요" : broken ? "작업대에서 새로 만들거나 고쳐요" : "패링에 성공할 때마다 1씩 닳아요", 176, 412, 13, broken ? "#ffb0b8" : "#c9c2ff", "left", 600);
+  if (G.inv.dev) btn(G, g, 392, 350, 144, 28, b.maker ? "일반 방패 들기" : "제작자 방패 들기", () => G.toggleMakerShield(), !b.maker, 14);
+
+  const swLeft = cur.dur ? swordLeft(b, cur) : 0;
+  equipBox(g, 76, 442, 468, 76, cur.maker ? C.gold : cur.rgb);
+  swordIcon(g, cur, 120, 482, 56, t);
+  txt(g, cur.name, 176, 462, 20, "#fff", "left", 900);
+  if (cur.dur) {
+    pipBar(g, 176, 478, 220, 10, swLeft / cur.dur, cur.rgb, swLeft <= cur.dur * 0.1);
+    txt(g, `내구도 ${swLeft} / ${cur.dur}`, 536, 483, 15, swLeft <= cur.dur * 0.1 ? "#ffd27a" : "#9fe8ff", "right", 900);
+    txt(g, "적을 벨 때마다 1씩 닳아요", 176, 503, 13, "#c9c2ff", "left", 600);
+  } else {
+    txt(g, "부러지지 않아요", 536, 464, 15, "#ffe27a", "right", 900);
+    txt(g, fit(g, cur.desc, 290, 13), 176, 490, 13, "#c9c2ff", "left", 600);
+  }
+
+  txt(g, "소모품", 86, 540, 16, "#b9b0ff", "left", 800);
   const items: { kind: "potion" | "bomb"; name: string; n: number; line: string; key: string; rgb: string }[] = [
     { kind: "potion", name: "회복약", n: b.potion, line: "체력 35% 회복", key: "1", rgb: C.red },
     { kind: "bomb", name: "달빛 폭탄", n: b.bomb, line: "마우스 쪽으로 던져요", key: "2", rgb: C.violet },
   ];
   items.forEach((it, k) => {
-    const x = 76 + k * 238, y = 534, iw = 230, ih = 140;
+    const x = 76 + k * 238, y = 554, iw = 230, ih = 124;
     g.beginPath();
     g.roundRect(x, y, iw, ih, 12);
     g.fillStyle = "rgba(30,20,70,.7)";
@@ -473,103 +565,192 @@ function bagTab(G: Game, g: G) {
     g.stroke();
     g.save();
     g.globalAlpha = it.n > 0 ? 1 : 0.4;
-    itemIcon(g, it.kind, x + 44, y + 56, 54);
+    itemIcon(g, it.kind, x + 44, y + 52, 54);
     g.restore();
-    txt(g, it.name, x + 86, y + 34, 19, it.n > 0 ? "#fff" : "#8a82b8", "left", 900);
-    txt(g, `${it.n} / ${ITEM_MAX}`, x + iw - 14, y + 34, 18, it.n > 0 ? "#ffe27a" : "#6a62a0", "right", 900);
-    txt(g, it.line, x + 86, y + 62, 14, "#c9c2ff", "left", 600);
+    txt(g, it.name, x + 86, y + 30, 19, it.n > 0 ? "#fff" : "#8a82b8", "left", 900);
+    txt(g, `${it.n} / ${ITEM_MAX}`, x + iw - 14, y + 30, 18, it.n > 0 ? "#ffe27a" : "#6a62a0", "right", 900);
+    txt(g, it.line, x + 86, y + 56, 14, "#c9c2ff", "left", 600);
     g.beginPath();
-    g.roundRect(x + 86, y + 80, 62, 30, 8);
+    g.roundRect(x + 86, y + 72, 62, 28, 8);
     g.fillStyle = "rgba(255,255,255,.14)";
     g.fill();
-    txt(g, `${it.key} 키`, x + 117, y + 96, 16, "#fff", "center", 800);
-    txt(g, it.n > 0 ? "전투 중에 바로 써요" : "제작에서 만들어요", x + 14, y + 124, 13, "#9a92d8", "left", 600);
+    txt(g, `${it.key} 키`, x + 117, y + 87, 16, "#fff", "center", 800);
+    txt(g, it.n > 0 ? "전투 중에 바로 써요" : "작업대에서 만들어요", x + 14, y + 112, 13, "#9a92d8", "left", 600);
   });
 
+  // ── 작업대(오른쪽) ──
   panel(g, 590, 156, 630, 534, C.gold, 0.82);
-  txt(g, "제작", 616, 190, 20, "#ffe27a", "left", 800);
-  txt(g, "재료를 써서 바로 만들어요", 1200, 190, 14, "#8f87c8", "right", 600);
-  RECIPES.forEach((r, k) => {
-    const x = 606, y = 210 + k * 79, rw = 598, rh = 72;
-    const why = craftCheck(b, r);
-    const ok = !why;
-    g.beginPath();
-    g.roundRect(x, y, rw, rh, 12);
-    g.fillStyle = ok ? "rgba(46,32,104,.8)" : "rgba(30,20,70,.55)";
-    g.fill();
-    g.strokeStyle = ok ? `rgba(${r.rgb},.65)` : "rgba(150,130,220,.2)";
-    g.lineWidth = ok ? 2 : 1.5;
-    g.stroke();
+  txt(g, "작업대", 616, 190, 20, "#ffe27a", "left", 800);
+  txt(g, "재료를 직접 올려서 만들어요", 1200, 190, 14, "#8f87c8", "right", 600);
+  g.beginPath();
+  g.roundRect(606, 208, 598, 140, 16);
+  const tg = g.createLinearGradient(0, 208, 0, 348);
+  tg.addColorStop(0, "rgba(54,36,104,.9)");
+  tg.addColorStop(1, "rgba(24,14,58,.9)");
+  g.fillStyle = tg;
+  g.fill();
+  g.strokeStyle = `rgba(${C.gold},.5)`;
+  g.lineWidth = 1.6;
+  g.stroke();
+  MAT_IDS.forEach((id, k) => benchSlot(G, g, id, k, t));
+  g.fillStyle = view.r ? "#ffe27a" : "rgba(200,190,255,.35)";
+  g.beginPath();
+  g.moveTo(1038, 264);
+  g.lineTo(1062, 278);
+  g.lineTo(1038, 292);
+  g.closePath();
+  g.fill();
+  const rx = 1076, ry = 224, rw = 116, rh = 108;
+  const ready = !!view.r && !view.why;
+  const shown = G.craftFlash > 0 && !benchTotal(G.bench) ? G.craftLast : null;
+  g.beginPath();
+  g.roundRect(rx, ry, rw, rh, 12);
+  g.fillStyle = ready || shown ? "rgba(84,62,18,.9)" : "rgba(14,8,40,.7)";
+  g.fill();
+  g.strokeStyle = ready || shown ? `rgba(${C.gold},${0.75 + 0.25 * Math.sin(t * 6)})` : "rgba(150,130,220,.28)";
+  g.lineWidth = ready || shown ? 2.6 : 1.4;
+  if (!view.r && !shown) g.setLineDash([5, 5]);
+  g.stroke();
+  g.setLineDash([]);
+  if (shown) {
+    const pop = 1 + 0.3 * Math.max(0, G.craftFlash - 0.5) / 0.4;
     g.save();
-    g.globalAlpha = ok ? 1 : 0.5;
-    if (ok) {
-      g.globalCompositeOperation = "lighter";
-      drawGlow(g, r.rgb, x + 38, y + 36, 40, 0.3);
-      g.globalCompositeOperation = "source-over";
-    }
-    recipeIcon(g, r, x + 38, y + 36, 48);
+    g.translate(BENCH_RES[0], 262);
+    g.scale(pop, pop);
+    g.globalCompositeOperation = "lighter";
+    drawGlow(g, shown.r.rgb, 0, 0, 62, 0.7);
+    g.globalCompositeOperation = "source-over";
+    if (shown.r.kind === "sword") swordIcon(g, swordById(shown.sword || "iron"), 0, 0, 62, t);
+    else recipeIcon(g, shown.r, 0, 0, 62);
     g.restore();
-    txt(g, r.name, x + 74, y + 24, 19, ok ? "#fff" : "#a8a0d4", "left", 900);
-    txt(g, r.desc, x + 74, y + 50, 13.5, ok ? "#c9c2ff" : "#8a82b8", "left", 500);
-    const costs = MAT_IDS.filter((m) => r.cost[m]);
-    costs.forEach((m, c) => {
-      const cx = x + 346 + c * 50;
-      const need = r.cost[m] || 0;
-      const have = b.mats[m];
-      g.save();
-      g.globalAlpha = have >= need ? 1 : 0.55;
-      matIcon(g, m, cx, y + 26, 28);
-      g.restore();
-      txt(g, `×${need}`, cx, y + 54, 16, have >= need ? "#fff" : "#ff8aa0", "center", 900);
+    txt(g, "완성!", BENCH_RES[0], 318, 15, "#ffe27a", "center", 900);
+  } else if (view.r) {
+    g.save();
+    g.globalAlpha = view.why ? 0.45 : 1;
+    g.globalCompositeOperation = "lighter";
+    drawGlow(g, view.r.rgb, BENCH_RES[0], 262, 54, 0.45);
+    g.globalCompositeOperation = "source-over";
+    if (view.r.kind === "sword") {
+      const tg2 = swordRepairTarget(b, G.inv.sword);
+      swordIcon(g, tg2 || swordById("iron"), BENCH_RES[0], 262, 62, t);
+    } else recipeIcon(g, view.r, BENCH_RES[0], 262, 62);
+    g.restore();
+    txt(g, fit(g, view.title, 104, 14, 800), BENCH_RES[0], 318, 14, ready ? "#ffe27a" : "#a8a0d4", "center", 800);
+  } else txt(g, "?", BENCH_RES[0], 276, 50, G.bench && benchTotal(G.bench) ? "#7a72a8" : "#4a4378", "center", 900);
+
+  if (view.r && !view.why) {
+    txt(g, view.title, 606, 372, 20, "#ffe27a", "left", 900);
+    txt(g, view.line, 1204, 372, 14, "#d8d2ff", "right", 600);
+  } else if (view.r) {
+    txt(g, view.title, 606, 372, 20, "#a8a0d4", "left", 900);
+    txt(g, view.why, 1204, 372, 14, "#ffb0b8", "right", 700);
+  } else if (benchTotal(G.bench)) {
+    txt(g, "맞는 조합법이 없어요", 606, 372, 18, "#ffb08a", "left", 800);
+    txt(g, "아래 조합법을 보고 개수를 맞춰 봐요", 1204, 372, 14, "#c9c2ff", "right", 600);
+  } else {
+    txt(g, "왼쪽 가방의 재료를 눌러 올려 봐요", 606, 372, 17, "#9a92d8", "left", 700);
+    txt(g, "다 올렸으면 조합하기", 1204, 372, 14, "#8f87c8", "right", 600);
+  }
+
+  softBtn(G, g, 606, 392, 224, 46, "조합하기 (Enter)", ready, () => G.benchCraft(), 20);
+  btn(G, g, 842, 392, 176, 46, "모두 내리기 (C)", () => G.benchClear(), false, 17, { disabled: !benchTotal(G.bench) });
+  txt(g, "1~4 키: 올리기", 1204, 408, 12, "#8f87c8", "right", 600);
+  txt(g, "Shift + 1~4: 내리기", 1204, 426, 12, "#8f87c8", "right", 600);
+
+  txt(g, "조합법", 616, 468, 16, "#ffe27a", "left", 800);
+  txt(g, "개수가 딱 맞아야 해요 · 회복약·폭탄은 같은 비율로 여러 개", 1204, 468, 12, "#8f87c8", "right", 600);
+  RECIPES.forEach((r, k) => {
+    const x = 606, y = 482 + k * 29, rw2 = 598, rh2 = 27;
+    const hit = view.r === r;
+    const near = !hit && nearRecipe(G.bench, r);
+    g.beginPath();
+    g.roundRect(x, y, rw2, rh2, 8);
+    g.fillStyle = hit ? "rgba(255,210,74,.18)" : near ? "rgba(120,100,230,.26)" : "rgba(30,20,70,.55)";
+    g.fill();
+    g.strokeStyle = hit ? `rgba(${C.gold},.9)` : near ? "rgba(190,170,255,.6)" : "rgba(150,130,220,.18)";
+    g.lineWidth = hit ? 1.8 : 1.2;
+    g.stroke();
+    recipeIcon(g, r, x + 20, y + 14, 22);
+    txt(g, r.name, x + 40, y + 14, 15, hit ? "#ffe27a" : "#fff", "left", 800);
+    MAT_IDS.filter((m) => r.cost[m]).forEach((m, c) => {
+      const cx = x + 140 + c * 56;
+      matIcon(g, m, cx, y + 14, 18);
+      txt(g, `×${r.cost[m]}`, cx + 13, y + 15, 14, "#d8d2ff", "left", 800);
     });
-    softBtn(G, g, x + rw - 106, y + 10, 96, 38, "만들기", ok, () => G.craft(r.id), 18);
-    if (!ok) txt(g, SHORT_WHY(why), x + rw - 58, y + 60, 12, "#9a92d8", "center", 700);
+    txt(g, fit(g, r.desc, 262, 12.5, 500), x + 318, y + 14, 12.5, "#b9b0ff", "left", 500);
   });
+  G.ufx.drawAdd(g);
+  g.globalCompositeOperation = "source-over";
+}
+
+function pipBar(g: G, x: number, y: number, w: number, h: number, frac: number, rgb: string, warn = false) {
+  g.beginPath();
+  g.roundRect(x, y, w, h, 4);
+  g.fillStyle = "rgba(255,255,255,.16)";
+  g.fill();
+  if (frac <= 0) return;
+  g.beginPath();
+  g.roundRect(x, y, Math.max(h, w * Math.min(1, frac)), h, 4);
+  g.fillStyle = warn ? "#ff9a7a" : `rgb(${rgb})`;
+  g.fill();
 }
 
 function swordTab(G: Game, g: G, t: number) {
   const cur = G.world.sword;
+  const b = G.world.bag;
+  const left = cur.dur ? swordLeft(b, cur) : 0;
   panel(g, 60, 156, 500, 534, C.gold, 0.82);
   txt(g, "지금 든 칼", 86, 190, 20, "#ffe27a", "left", 800);
   g.globalCompositeOperation = "lighter";
-  drawGlow(g, cur.rgb, 190, 310, 130, 0.35);
+  drawGlow(g, cur.rgb, 190, 300, 130, 0.35);
   g.globalCompositeOperation = "source-over";
-  swordIcon(g, cur, 190, 310, 168, t);
-  txt(g, cur.name, 300, 262, 32, "#fff", "left", 900);
-  txt(g, `피해 ${cur.dmg} · 간격 ${cur.cd.toFixed(2)}초`, 300, 300, 17, `rgb(${cur.rgb})`, "left", 800);
-  wrap(g, cur.desc, 230, 15).slice(0, 4).forEach((l, i) => txt(g, l, 300, 334 + i * 22, 15, "#d8d2ff", "left", 500));
+  swordIcon(g, cur, 190, 300, 168, t);
+  txt(g, cur.name, 300, 252, 30, "#fff", "left", 900);
+  txt(g, `피해 ${cur.dmg} · 간격 ${cur.cd.toFixed(2)}초`, 300, 290, 17, `rgb(${cur.rgb})`, "left", 800);
+  wrap(g, cur.desc, 230, 15).slice(0, 4).forEach((l, i) => txt(g, l, 300, 322 + i * 22, 15, "#d8d2ff", "left", 500));
+  if (cur.dur) {
+    txt(g, `내구도 ${left} / ${cur.dur}`, 86, 424, 16, left <= cur.dur * 0.1 ? "#ffd27a" : "#9fe8ff", "left", 900);
+    pipBar(g, 86, 440, 448, 12, left / cur.dur, cur.rgb, left <= cur.dur * 0.1);
+  } else txt(g, "내구도 — 부러지지 않아요", 86, 424, 16, "#ffe27a", "left", 900);
   g.fillStyle = "rgba(255,255,255,.12)";
-  g.fillRect(86, 440, 448, 1);
+  g.fillRect(86, 468, 448, 1);
   const notes = [
     "오른쪽에서 가진 칼을 눌러 바꿔 들어요",
-    "보스를 쓰러뜨리면 새 칼을 골라요 (그 판에서만)",
-    "버섯에서도 아주 가끔 칼이 나와요",
-    "대장장이의 야시장에서 새 칼을 살 수 있어요",
+    "칼은 적을 벨 때마다 닳고, 부러지면 나무검으로 바뀌어요",
+    "작업대에서 쇠조각 3개로 칼을 고쳐요",
+    "무기 상인의 야시장에서 새 칼을 살 수 있어요",
   ];
-  notes.forEach((s, i) => txt(g, s, 86, 476 + i * 34, 15, i === 0 ? "#ffe27a" : "#c9c2ff", "left", i === 0 ? 800 : 600));
+  notes.forEach((s, i) => txt(g, fit(g, s, 448, 15, i === 0 ? 800 : 600), 86, 498 + i * 32, 15, i === 0 ? "#ffe27a" : "#c9c2ff", "left", i === 0 ? 800 : 600));
 
+  const list = G.inv.dev ? [...SWORDS, MAKER_SWORD] : SWORDS;
   panel(g, 590, 156, 630, 534, C.cyan, 0.82);
   txt(g, "가진 칼", 616, 190, 20, "#9fe8ff", "left", 800);
-  txt(g, `${G.inv.swords.length} / ${SWORDS.length}`, 1200, 190, 18, "#9fe8ff", "right", 800);
-  SWORDS.forEach((s, i) => {
-    const x = 606 + (i % 3) * 202, y = 210 + Math.floor(i / 3) * 158, tw = 190, th = 148;
+  txt(g, `${G.inv.swords.length} / ${list.length}`, 1200, 190, 18, "#9fe8ff", "right", 800);
+  list.forEach((s, i) => {
+    const x = 606 + (i % 3) * 202, y = 208 + Math.floor(i / 3) * 118, tw = 190, th = 110;
     const own = G.inv.swords.includes(s.id);
     const on = cur.id === s.id;
+    const broke = own && swordBroken(b, s);
     const hov = own && !on && inside(G, x, y, tw, th);
     g.beginPath();
     g.roundRect(x, y, tw, th, 12);
     g.fillStyle = on ? "rgba(255,210,74,.14)" : hov ? "rgba(120,100,230,.38)" : "rgba(30,20,70,.7)";
     g.fill();
-    g.strokeStyle = on ? "rgba(255,210,74,.85)" : own ? `rgba(${s.rgb},.55)` : "rgba(150,130,220,.2)";
+    g.strokeStyle = on ? "rgba(255,210,74,.85)" : broke ? "rgba(255,110,130,.6)" : own ? `rgba(${s.rgb},.55)` : "rgba(150,130,220,.2)";
     g.lineWidth = on ? 2.4 : 1.5;
     g.stroke();
     const show = own || on;
     g.save();
-    g.globalAlpha = show ? 1 : 0.28;
-    swordIcon(g, s, x + tw / 2, y + 50, 66, t + i);
+    g.globalAlpha = show ? (broke ? 0.5 : 1) : 0.28;
+    swordIcon(g, s, x + 36, y + 40, 54, t + i);
     g.restore();
-    txt(g, show ? s.name : "???", x + tw / 2, y + 100, 18, show ? "#fff" : "#6a62a0", "center", 900);
-    txt(g, on ? "들고 있어요" : own ? "눌러서 들기" : "미보유", x + tw / 2, y + 122, 14, on ? "#ffe27a" : own ? "#9fe8ff" : "#6a62a0", "center", 800);
+    txt(g, show ? fit(g, s.name, 110, 16, 900) : "???", x + 68, y + 28, 16, show ? "#fff" : "#6a62a0", "left", 900);
+    txt(g, on ? "들고 있어요" : broke ? "부러졌어요" : own ? "눌러서 들기" : "미보유", x + 68, y + 52, 13, on ? "#ffe27a" : broke ? "#ff8aa0" : own ? "#9fe8ff" : "#6a62a0", "left", 800);
+    if (own && s.dur) {
+      const l = swordLeft(b, s);
+      pipBar(g, x + 14, y + 80, tw - 28, 8, l / s.dur, s.rgb, l <= s.dur * 0.1);
+      txt(g, `${l} / ${s.dur}`, x + tw - 14, y + 98, 12, broke ? "#ff8aa0" : "#c9c2ff", "right", 700);
+    } else if (own) txt(g, "부러지지 않아요", x + tw / 2, y + 90, 12, "#ffe27a", "center", 700);
     if (hov) {
       G.cursor = "pointer";
       if (G.clicked) { G.clicked = false; G.equip(s.id); }
@@ -635,7 +816,7 @@ function powerTab(G: Game, g: G) {
     g.restore();
     txt(g, lv > 0 ? PERK_EFFECT[p.id](lv) : "아직 없어요", 1200, y + 1, 14, lv > 0 ? "#d8d2ff" : "#6a62a0", "right", 600);
   });
-  txt(g, "패시브는 마녀의 야시장에서 살 수 있어요", 616, 672, 14, "#9a92d8", "left", 600);
+  txt(g, "패시브는 마법 상인의 야시장에서 살 수 있어요", 616, 672, 14, "#9a92d8", "left", 600);
 }
 
 export function drawInventory(G: Game, g: G, t: number) {
@@ -648,7 +829,7 @@ export function drawInventory(G: Game, g: G, t: number) {
   TABS.forEach((name, i) => btn(G, g, 60 + i * 176, 102, 166, 44, name, () => { G.invTab = i; }, G.invTab === i, 18));
   txt(g, "← → 로 탭을 바꿔요", 1220, 124, 14, "#8f87c8", "right", 600);
 
-  if (G.invTab === 0) bagTab(G, g);
+  if (G.invTab === 0) bagTab(G, g, t);
   else if (G.invTab === 1) swordTab(G, g, t);
   else powerTab(G, g);
 

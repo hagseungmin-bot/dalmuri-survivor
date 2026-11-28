@@ -40,7 +40,7 @@ export function drawTitle(G: Game, g: G, t: number) {
     btn(G, g, x, 428, 420, 74, "게임 시작", () => G.openStart(), true, 30);
     btn(G, g, x, 518, 420, 58, "설정", () => G.openSettings("title"), false, 22);
     if (G.best.floor > 0) txt(g, `최고 기록  ${G.best.floor}층 · ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치`, x, 622, 17, "#ffe27a", "left", 700);
-    txt(g, "재료를 모아 방패를 만들고, 찾아오는 상인에게 캐시로 사요", x, 654, 15, "#c9c2ff", "left", 600);
+    txt(g, "재료를 작업대에 올려 조합하고, 무기·마법 상인에게 캐시로 사요", x, 654, 15, "#c9c2ff", "left", 600);
     txt(g, "Enter 또는 Space 로도 시작해요", x, 686, 15, "#9a92d8", "left", 600);
   } else {
     const run = G.run;
@@ -183,7 +183,7 @@ export function drawSettings(G: Game, g: G, t: number) {
     ["패링", "마우스 오른쪽 · Q"],
     ["채집 · 상인", "E (재료는 꾹 누르기)"],
     ["회복약 · 달빛 폭탄", "1 · 2"],
-    ["가방 · 제작", "I"],
+    ["가방 · 작업대", "I"],
     ["일시정지", "Esc"],
     ["전체화면 · 소리 · 진동", "F · M · V"],
     [`${FAST_MUL}배속 켜고 끄기 (산 뒤)`, "T"],
@@ -195,8 +195,8 @@ export function drawSettings(G: Game, g: G, t: number) {
   });
   g.fillStyle = "rgba(255,255,255,.12)";
   g.fillRect(760, 540, 430, 1);
-  txt(g, "패링에 성공할 때마다 방패가 닳아요", 760, 568, 16, "#ffe27a", "left", 700);
-  txt(g, "부서지면 재료로 새로 만들어요", 760, 596, 16, "#d8d2ff", "left", 600);
+  txt(g, "패링하면 방패가, 적을 베면 칼이 닳아요", 760, 568, 16, "#ffe27a", "left", 700);
+  txt(g, "부서지면 작업대에서 만들거나 고쳐요", 760, 596, 16, "#d8d2ff", "left", 600);
   gadgetStrip(G, g);
   txt(g, G.settingsFrom === "pause" ? "닫으면 일시정지 화면으로 돌아가요" : "닫으면 타이틀로 돌아가요", W - 240, 62, 15, "#9a92d8", "right", 600);
   G.mx = mx;

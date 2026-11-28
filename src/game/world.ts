@@ -2,8 +2,8 @@ import { Sound } from "./audio";
 import { updateEnemies } from "./ai";
 import { CARDS, ENEMIES, isFinale, spawnTable, type Card, type EnemyType } from "./data";
 import { Fx } from "./fx";
-import { MATS, MAT_MAX, POTION_HEAL, VENDOR_NAME, cleanBag, newBag, shieldById, type Bag, type MatId, type Offer, type VendorKind } from "./craft";
-import { SWORDS, swordById, swordCard, swordChoices, type Sword } from "./shop";
+import { MATS, MAT_MAX, POTION_HEAL, VENDOR_NAME, cleanBag, newBag, shieldBroken, shieldById, type Bag, type MatId, type Offer, type VendorKind } from "./craft";
+import { SWORDS, swordById, type Sword } from "./shop";
 import { C, TAU, clamp, rand } from "./util";
 import { updateWeapons } from "./weapons";
 
@@ -41,9 +41,9 @@ export interface RunSave {
   v: 1; at: number;
   time: number; evIdx: number; acc: number; shroomT: number; bladeAng: number;
   floor?: number; floorCash?: number; ph?: number;
-  sword: string; pending: number; swordQ: number[]; swordDue: { tier: number; t: number }[];
+  sword: string; pending: number; swordQ?: number[];
   hero: HeroState; enemies: Enemy[]; gems: Gem[]; shrooms: Shroom[]; shots: Shot[];
-  bag?: Bag; vendorT?: number; nodes?: MatNode[];
+  bag?: Bag; vendorT?: number; nodes?: MatNode[]; lv?: string;
 }
 export const RUN_VERSION = 1;
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
@@ -61,12 +61,14 @@ export function isRunSave(x: unknown): x is RunSave {
   if (r.floor !== undefined && !(num(r.floor) && r.floor >= 1 && r.floor <= MAX_FLOOR)) return false;
   const h = r.hero;
   if (!h || !isPt(h) || !num(h.hp) || !num(h.maxHp) || !num(h.lvl) || !num(h.xp) || !num(h.xpNext) || !h.weapons || !h.passives || !h.cd) return false;
-  return [r.enemies, r.gems, r.shrooms, r.shots, r.swordQ, r.swordDue].every(Array.isArray);
+  return [r.enemies, r.gems, r.shrooms, r.shots].every(Array.isArray);
 }
 export const SLASH_R = 150;
 export const SLASH_HALF = 1.05;
 export const PARRY_TIME = 0.28;
 export const PARRY_CD = 1.2;
+export const MAKER_PARRY_TIME = 1.15;
+export const MAKER_PARRY_CD = 0.3;
 export const SLASH_CD = 0.42;
 const BOSS_INTRO: Record<string, [string, string]> = {
   king: ["슬라임 킹", "끈적이는 왕좌의 주인이 깨어났어요"],
@@ -122,6 +124,7 @@ export class World {
   vendor: Vendor | null = null;
   vendorT = 90;
   lastVendor: VendorKind | "" = "";
+  makerShield = false;
   canWitch = true;
   canSmith = true;
   wantMarket = false;
@@ -150,8 +153,6 @@ export class World {
   floorIntro = 0;
   endT = 0;
   pending = 0;
-  swordQ: number[] = [];
-  swordDue: { tier: number; t: number }[] = [];
   choices: Card[] = [];
   hitstop = 0;
   slowT = 0;
@@ -179,11 +180,12 @@ export class World {
     this.shrooms = []; this.arcs = []; this.cine = null; this.near = -1; this.shroomT = 12;
     this.input.slash = false; this.input.parry = false; this.input.gather = false; this.input.gatherHold = false; this.input.potion = false; this.input.bomb = false;
     this.bag = newBag();
+    this.bag.maker = this.makerShield;
     this.resetField();
     this.vendorT = rand(80, 110); this.lastVendor = "";
     this.enemies = []; this.shots = []; this.gems = []; this.strikes = []; this.waves = [];
     this.decals = []; this.ghosts = []; this.blades = []; this.timers = [];
-    this.time = startAt; this.state = "play"; this.endT = 0; this.pending = 0; this.choices = []; this.swordQ = []; this.swordDue = [];
+    this.time = startAt; this.state = "play"; this.endT = 0; this.pending = 0; this.choices = [];
     this.hitstop = 0; this.slowT = 0; this.acc = 0; this.bladeAng = 0; this.gemCombo = 0;
     this.floor = floor; this.floorCash = 0; this.floorIntro = FLOOR_INTRO;
     this.evIdx = EVENTS.filter((e) => e.t < startAt).length;
@@ -415,7 +417,6 @@ export class World {
       this.slowT = 1.2;
       this.snd.play("boom");
       this.say("보스를 쓰러뜨렸어요!", C.gold);
-      this.bossDown(e);
     } else {
       this.dropGem(e.x, e.y, e.xp);
       if (Math.random() < (e.big ? 0.6 : 0.1)) this.dropGem(e.x - 8, e.y + 4, e.big ? 4 : 1, false, true);
@@ -454,43 +455,6 @@ export class World {
     }
   }
 
-  private bossDown(e: Enemy) {
-    if (e.tier <= 0) return;
-    if (this.enemies.some((o) => o !== e && !o.dead && o.boss && o.tier === e.tier)) return;
-    this.swordDue.push({ tier: e.tier, t: 1.5 });
-  }
-
-  grantSword(tier: number) {
-    this.swordQ.push(tier);
-    this.pending++;
-  }
-
-  private takeSword(id: string) {
-    const sw = swordById(id);
-    const h = this.hero;
-    const f = this.fx;
-    this.sword = sw;
-    this.swordQ.shift();
-    h.slashCd = 0;
-    f.flash(sw.rgb, 0.4);
-    f.burst(h.x, h.y, sw.rgb, 44, 500, 0.9, 5);
-    f.burst(h.x, h.y, C.white, 16, 380, 0.5, 3, true);
-    f.ring(h.x, h.y, 10, 260, 0.6, sw.rgb, 6);
-    f.text(h.x, h.y - 90, sw.name, `rgb(${sw.rgb})`, 32);
-    this.say(`${sw.name}을 손에 쥐었어요!`, sw.rgb);
-  }
-
-  skipSword() {
-    if (this.choices[0]?.kind !== "sword") return;
-    this.swordQ.shift();
-    this.pending--;
-    this.choices = [];
-    this.snd.play("click");
-    if (this.pending > 0) this.rollChoices();
-  }
-
-  get swordPick() { return this.choices[0]?.kind === "sword"; }
-
   private levelFx() {
     const h = this.hero;
     this.fx.burst(h.x, h.y, C.gold, 50, 520, 1, 5);
@@ -503,10 +467,6 @@ export class World {
   }
 
   rollChoices() {
-    if (this.swordQ.length) {
-      this.choices = swordChoices(this.swordQ[0], this.sword.id).map(swordCard);
-      return;
-    }
     const h = this.hero;
     const pool: { c: Card; w: number }[] = [];
     for (const c of CARDS) {
@@ -530,7 +490,6 @@ export class World {
   get rerollCost() { return 10 + 5 * this.hero.rerolls; }
 
   reroll() {
-    if (this.swordPick) return false;
     const c = this.rerollCost;
     if (this.hero.cash < c) return false;
     this.hero.cash -= c;
@@ -544,8 +503,7 @@ export class World {
     const c = this.choices[i];
     if (!c) return;
     const h = this.hero;
-    if (c.kind === "sword") this.takeSword(c.id);
-    else if (c.id === "heal") h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.4);
+    if (c.id === "heal") h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.4);
     else {
       const book = c.kind === "weapon" ? h.weapons : h.passives;
       const before = book[c.id] || 0;
@@ -581,14 +539,14 @@ export class World {
       v: RUN_VERSION, at: Date.now(),
       time: this.time, evIdx: this.evIdx, acc: this.acc, shroomT: this.shroomT, bladeAng: this.bladeAng,
       floor: this.floor, floorCash: this.floorCash, ph: this.perks.hp || 0,
-      sword: this.sword.id, pending: this.pending, swordQ: [...this.swordQ], swordDue: this.swordDue.map((d) => ({ ...d })),
+      sword: this.sword.id, pending: this.pending,
       hero: { ...h, weapons: { ...h.weapons }, passives: { ...h.passives }, cd: { ...h.cd } },
       enemies: this.enemies.filter((e) => !e.dead).map((e) => ({ ...e })),
       gems: this.gems.map((g) => ({ ...g })),
       shrooms: this.shrooms.map((s) => ({ ...s })),
       shots: this.shots.filter((s) => s.hostile).map((s) => ({ ...s, hits: [] })),
-      bag: { ...this.bag, mats: { ...this.bag.mats } },
-      vendorT: this.vendor ? 40 : this.vendorT,
+      bag: { ...this.bag, mats: { ...this.bag.mats }, sdur: { ...this.bag.sdur } },
+      vendorT: this.vendor ? 40 : this.vendorT, lv: this.lastVendor,
       nodes: this.nodes.map((n) => ({ ...n, prog: 0 })),
     };
   }
@@ -608,14 +566,13 @@ export class World {
     me.parryT = 0;
     this.time = s.time; this.evIdx = s.evIdx; this.acc = s.acc; this.shroomT = s.shroomT; this.bladeAng = s.bladeAng;
     this.sword = swordById(s.sword);
-    this.swordQ = [...s.swordQ];
-    this.swordDue = s.swordDue.map((d) => ({ ...d }));
-    this.pending = Math.max(s.pending, this.swordQ.length);
+    this.pending = Math.max(0, s.pending - (Array.isArray(s.swordQ) ? s.swordQ.length : 0));
     this.enemies = s.enemies.filter((e) => isPt(e) && ENEMIES[e.type] && num(e.hp)).map((e) => ({ ...e, tier: e.tier ?? 0, dead: false, flash: 0, frozen: 0 }));
     this.gems = s.gems.filter(isPt).map((g) => ({ ...g }));
     this.shrooms = s.shrooms.filter(isPt).map((m) => ({ ...m }));
     this.shots = s.shots.filter(isPt).map((o) => ({ ...o, hits: [] }));
     this.bag = cleanBag(s.bag);
+    this.lastVendor = s.lv === "witch" || s.lv === "smith" ? s.lv : "";
     this.vendorT = num(s.vendorT) ? clamp(s.vendorT as number, 20, 240) : rand(60, 100);
     this.nodes = (Array.isArray(s.nodes) ? s.nodes : []).filter((n) => isPt(n) && MATS[n.id as MatId]).slice(0, 4).map((n) => ({ x: n.x, y: n.y, id: n.id, t: num(n.t) ? n.t : 0, prog: 0 }));
     for (const b of this.used) b.length = 0;
@@ -663,6 +620,9 @@ export class World {
     if (Math.random() < dt * 22) this.fx.emit(h.x + rand(-16, 16), h.y + rand(30, 56), rand(-12, 12), rand(-40, -10), 0.9, 2.4, Math.random() < 0.5 ? C.violet : C.cyan, 1, 0);
   }
 
+  get parryDur() { return (this.bag.maker ? MAKER_PARRY_TIME : PARRY_TIME) + 0.04 * (this.perks.parry || 0); }
+  get parryCdMax() { return this.bag.maker ? MAKER_PARRY_CD : PARRY_CD; }
+
   aimAngle() {
     const h = this.hero;
     const i = this.input;
@@ -684,10 +644,10 @@ export class World {
     }
     if (inp.parry) {
       inp.parry = false;
-      if (this.bag.dur <= 0) this.hint("방패가 부서져서 패링할 수 없어요. I 키로 수리하거나 새로 만들어요");
+      if (shieldBroken(this.bag)) this.hint("방패가 부서져서 패링할 수 없어요. I 키로 수리하거나 새로 만들어요");
       else if (h.parryCd <= 0 && h.parryT <= 0) {
-        h.parryT = PARRY_TIME + 0.04 * (this.perks.parry || 0);
-        h.parryCd = PARRY_CD;
+        h.parryT = this.parryDur;
+        h.parryCd = this.parryCdMax;
         this.parryPaid = false;
         this.fx.ring(h.x, h.y, 20, 120, 0.25, C.cyan, 4);
         this.snd.play("blade", 0.6);
@@ -695,7 +655,7 @@ export class World {
     }
     if (inp.potion) { inp.potion = false; this.drinkPotion(); }
     if (inp.bomb) { inp.bomb = false; this.throwBomb(); }
-    if (inp.slash && h.slashCd <= 0 && h.parryT <= 0) this.slash();
+    if (inp.slash && h.slashCd <= 0 && (h.parryT <= 0 || this.bag.maker)) this.slash();
     for (let i = this.arcs.length - 1; i >= 0; i--) if ((this.arcs[i].t += dt) >= this.arcs[i].max) this.arcs.splice(i, 1);
   }
 
@@ -747,11 +707,37 @@ export class World {
       }
     }
     if (steal > 0) this.hero.hp = Math.min(this.hero.maxHp, this.hero.hp + Math.min(steal, 1.5));
+    if (hit) this.wearSword(sw);
     if (hit) {
       this.hitstop = Math.max(this.hitstop, 0.035);
       this.fx.shake(0.12);
       this.rumble(0.25, 70);
     }
+  }
+
+  private wearSword(sw: Sword) {
+    if (!sw.dur) return;
+    const b = this.bag;
+    const h = this.hero;
+    const f = this.fx;
+    const left = Math.max(0, (b.sdur[sw.id] ?? sw.dur) - 1);
+    b.sdur[sw.id] = left;
+    if (left > 0) {
+      if (left === Math.ceil(sw.dur * 0.1)) {
+        f.text(h.x, h.y - 110, `${sw.name} ${left}/${sw.dur}`, "#ffd27a", 22);
+        this.say(`${sw.name}이 많이 닳았어요! I 키에서 쇠조각으로 고칠 수 있어요`, C.orange);
+      }
+      return;
+    }
+    f.burst(h.x + h.face * 50, h.y + 4, sw.rgb, 30, 520, 0.7, 5);
+    f.burst(h.x + h.face * 50, h.y + 4, C.white, 10, 380, 0.4, 3, true);
+    f.ring(h.x, h.y, 10, 150, 0.45, C.red, 6);
+    f.text(h.x, h.y - 110, `${sw.name}이 부러졌어요!`, "#ff8aa0", 28);
+    this.snd.play("break");
+    this.say(`${sw.name}이 부러져서 나무검으로 바꿨어요. I 키에서 고칠 수 있어요`, C.red);
+    this.rumble(0.8, 260);
+    this.sword = SWORDS[0];
+    h.slashCd = Math.max(h.slashCd, 0.3);
   }
 
   private swordEffect(e: Enemy, sw: Sword) {
@@ -824,11 +810,12 @@ export class World {
     f.burst(h.x, h.y, C.white, 26, 520, 0.5, 4, true);
     f.text(h.x, h.y - 84, "패링!", "#bff4ff", 34);
     this.snd.play("zap");
-    const dmg = 4 + h.lvl * 0.3;
+    const mk = this.bag.maker;
+    const dmg = (4 + h.lvl * 0.3) * (mk ? 8 : 1);
     for (const e of this.enemies) {
       if (e.dead) continue;
       const dx = e.x - h.x, dy = e.y - h.y, d = Math.hypot(dx, dy);
-      if (d > 210 + e.r) continue;
+      if (d > (mk ? 330 : 210) + e.r) continue;
       const k = 520 / (d || 1);
       this.hurtEnemy(e, dmg, { kx: dx * k, ky: dy * k });
     }
@@ -839,6 +826,7 @@ export class World {
     if (this.parryPaid) return;
     this.parryPaid = true;
     const b = this.bag;
+    if (b.maker) return;
     const sh = shieldById(b.shield);
     const h = this.hero;
     const f = this.fx;
@@ -961,7 +949,7 @@ export class World {
     this.bag.mats[id] = cur + got;
     this.fx.text(x, y - 30, `${MATS[id].name} +${got}`, `rgb(${MATS[id].rgb})`, 22);
     this.snd.play("gem", 1.3);
-    this.tip("craft", "I 키로 가방을 열면 재료로 방패·회복약·폭탄을 만들 수 있어요");
+    this.tip("craft", "I 키로 가방을 열고 작업대에 재료를 올리면 방패·회복약·폭탄을 만들어요");
   }
 
   private spawnNode() {
@@ -996,7 +984,7 @@ export class World {
     if (!kinds.length) { this.vendorT = 120; return; }
     const others = kinds.filter((k) => k !== this.lastVendor);
     const pool = others.length ? others : kinds;
-    const kind = pool[Math.floor(Math.random() * pool.length)];
+    const kind = !this.lastVendor && kinds.includes("smith") ? "smith" : pool[Math.floor(Math.random() * pool.length)];
     const h = this.hero;
     const a = rand(0, TAU), d = rand(300, 400);
     const x = h.x + Math.cos(a) * d, y = h.y + Math.sin(a) * d * 0.75;
@@ -1004,7 +992,7 @@ export class World {
     this.lastVendor = kind;
     this.fx.ring(x, y, 10, 200, 0.7, C.gold, 7);
     this.fx.burst(x, y - 30, C.gold, 30, 380, 0.8, 4);
-    this.say(`${VENDOR_NAME[kind]}가 찾아왔어요! 가까이 가서 E 키를 눌러요`, C.gold);
+    this.say(`${VENDOR_NAME[kind]}이 찾아왔어요! 가까이 가서 E 키를 눌러요`, C.gold);
     this.snd.play("bell");
   }
 
@@ -1019,7 +1007,7 @@ export class World {
     if (Math.random() < dt * 6) this.fx.emit(v.x + rand(-30, 30), v.y - rand(20, 120), rand(-8, 8), rand(-30, -12), 1, 3, C.gold, 1, 0);
     if (v.t > 0) return;
     this.fx.burst(v.x, v.y - 40, C.gold, 24, 300, 0.7, 4);
-    this.say(`${VENDOR_NAME[v.kind]}가 다음 가게로 떠났어요`, C.cyan);
+    this.say(`${VENDOR_NAME[v.kind]}이 다음 가게로 떠났어요`, C.cyan);
     this.vendor = null;
     this.vendorT = rand(150, 210);
   }
@@ -1141,18 +1129,11 @@ export class World {
       f.text(s.x, s.y - 50, `경험치 +${gain}`, "#7ae8ff", 26);
       f.burst(s.x, s.y - 10, C.cyan, 20, 300, 0.6, 4);
       this.snd.play("level");
-    } else if (r < 0.79) {
+    } else if (r < 0.84) {
       this.pending++;
       f.flash(C.gold, 0.35);
       f.burst(s.x, s.y - 10, C.gold, 40, 460, 0.9, 5);
       this.say("행운! 스킬 카드를 하나 얻었어요", C.gold);
-      this.snd.play("level");
-    } else if (r < 0.84) {
-      this.grantSword(this.time < 180 ? 1 : 2);
-      f.flash(C.white, 0.4);
-      f.burst(s.x, s.y - 10, C.white, 40, 500, 0.9, 5);
-      f.ring(s.x, s.y, 8, 200, 0.6, C.gold, 6);
-      this.say("대박! 버섯 속에서 칼이 나왔어요", C.gold);
       this.snd.play("level");
     } else {
       const tb = spawnTable(this.time);
@@ -1418,9 +1399,6 @@ export class World {
     const f = this.fx;
     if (this.slowT > 0) this.slowT -= dt;
     this.time += dt;
-    for (let i = this.swordDue.length - 1; i >= 0; i--) {
-      if ((this.swordDue[i].t -= dt) <= 0) this.grantSword(this.swordDue.splice(i, 1)[0].tier);
-    }
     for (let i = this.timers.length - 1; i >= 0; i--) {
       if ((this.timers[i].t -= dt) <= 0) { const t = this.timers[i]; this.timers.splice(i, 1); t.fn(); }
     }
@@ -1488,7 +1466,7 @@ export class World {
     this.hitstop = 0; this.slowT = 0; this.gemCombo = 0; this.floorCash = 0;
     this.input.slash = false; this.input.parry = false; this.input.gather = false; this.input.gatherHold = false; this.input.potion = false; this.input.bomb = false;
     this.resetField();
-    this.vendorT = rand(70, 100);
+    this.vendorT = rand(70, 100); this.lastVendor = "";
     h.hp = h.maxHp; h.inv = 2.5; h.vx = h.vy = 0; h.dashT = 0; h.parryT = 0; h.slashCd = 0;
     this.state = "play";
     this.endT = 0;
