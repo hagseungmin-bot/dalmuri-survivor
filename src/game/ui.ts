@@ -546,19 +546,20 @@ export function drawLevelUp(G: Game, g: G, t: number) {
 }
 
 export function drawPause(G: Game, g: G) {
+  const lit = G.litRun;
   g.fillStyle = "rgba(4,2,20,.82)";
   g.fillRect(0, 0, W, H);
   outlined(g, "일시정지", W / 2, 120, 60, "#fff");
-  txt(g, `${G.world.floor}층  ·  ${fmtTime(Math.min(G.world.time, WIN_TIME))}`, W / 2, 174, 20, "#ffe27a", "center", 800);
+  txt(g, lit ? `빛의 한 판  ·  ${fmtTime(Math.min(G.world.time, WIN_TIME))}` : `${G.world.floor}층  ·  ${fmtTime(Math.min(G.world.time, WIN_TIME))}`, W / 2, 174, 20, "#ffe27a", "center", 800);
   txt(g, G.pauseSaved ? "지금까지의 진행을 저장했어요" : "", W / 2, 202, 16, "#9fe8ff", "center", 700);
   const x = W / 2 - 160;
   btn(G, g, x, 228, 320, 64, "계속하기", () => G.resume(), true, 26);
   btn(G, g, x, 306, 320, 54, "가방 (I)", () => G.openInv("pause"), false, 21);
   const armed = G.isArmed("restart");
-  btn(G, g, x, 374, 320, 54, armed ? "한 번 더 누르면 1층부터" : "다시 시작", () => G.restart(), false, armed ? 20 : 21, { danger: armed });
+  btn(G, g, x, 374, 320, 54, armed ? (lit ? "한 번 더 누르면 처음부터" : "한 번 더 누르면 1층부터") : "다시 시작", () => G.restart(), false, armed ? 20 : 21, { danger: armed });
   btn(G, g, x, 442, 320, 54, "설정", () => G.openSettings("pause"), false, 21);
-  btn(G, g, x, 510, 320, 54, "저장하고 타이틀로", () => G.toTitle(), false, 21);
-  txt(g, "Esc 로 돌아가요  ·  타이틀의 '이어서 하기'로 다시 이어 할 수 있어요", W / 2, 604, 15, "#9a92d8", "center", 600);
+  btn(G, g, x, 510, 320, 54, lit ? "타이틀로" : "저장하고 타이틀로", () => G.toTitle(), false, 21);
+  txt(g, lit ? "Esc 로 돌아가요  ·  빛의 한 판은 저장하지 않아요" : "Esc 로 돌아가요  ·  타이틀의 '이어서 하기'로 다시 이어 할 수 있어요", W / 2, 604, 15, "#9a92d8", "center", 600);
 }
 
 function statCard(g: G, x: number, y: number, w: number, label: string, value: string, color = "#fff") {

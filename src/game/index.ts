@@ -11,6 +11,8 @@ import { drawSettings, drawTitle } from "./menu";
 import { DEV_CASH, FAST_MUL, MAKER_SWORD, PERK_EFFECT, applyAllCode, gadgetById, perkById, swordById, type GadgetId, type Save } from "./shop";
 import { BLESS_TIME, STORY, drawBless, drawClear, drawFloorIntro, drawStory, slideReveal, type ClearInfo, type StoryKind, type StoryState } from "./story";
 import { BENCH_RES, drawInventory, drawMarket } from "./market";
+import { Lighting } from "./lights";
+import { drawLitEnd, drawLitHud, drawLitIntro } from "./litui";
 import { drawCine, drawEnd, drawHud, drawLevelUp, drawPause } from "./ui";
 import { C, H, W, clamp, fmtTime } from "./util";
 import { DUEL_WINS, FLOOR_INTRO, MAX_FLOOR, WIN_TIME, World, floorHpMul, isRunSave, type RunSave } from "./world";
@@ -88,6 +90,14 @@ export class Game {
   codeField: Field;
   gain = { cash: 0, time: 0, bonus: 0, total: 0 };
   armed = "";
+  litRun = false;
+  litOn = true;
+  light: Lighting | null = null;
+  litStat = { lights: 0, shadows: 0 };
+  litQ = 1;
+  private litSum = 0;
+  private litN = 0;
+  private litSlow = 0;
   S = 1;
   t = 0;
   private last = 0;
@@ -157,7 +167,8 @@ export class Game {
       this.renderer = new Renderer(hero);
       this.renderer.quality = this.settings.quality;
       this.loading = false;
-      if (this.q.has("autostart")) this.startRun();
+      if (this.q.has("lit")) this.startLit();
+      else if (this.q.has("autostart")) this.startRun();
     });
     this.raf = requestAnimationFrame((n) => this.frame(n));
   }
@@ -233,6 +244,7 @@ export class Game {
 
   setQuality(d: number) {
     this.settings.quality = clamp(this.settings.quality + d, 0, 2);
+    this.litQ = this.settings.quality;
     if (this.renderer) this.renderer.quality = this.settings.quality;
     this.fx.density = this.ufx.density = [0.4, 0.75, 1][this.settings.quality];
     this.fit();
@@ -252,6 +264,25 @@ export class Game {
       this.perfSlow = 0;
       this.setQuality(-1);
       this.world.say(`화면이 버거워 보여 화질을 '${["낮음", "보통", "높음"][this.settings.quality]}'으로 낮췄어요`, C.cyan);
+    }
+  }
+
+  // 빛 계산이 너무 느리면(약 20fps 미만이 5초 이상) 빛의 화질을 먼저 낮추고, 그래도 느리면 빛을 꺼요. 설정의 화질은 건드리지 않아요.
+  private watchLit(ms: number) {
+    this.litSum += Math.min(ms, 1500);
+    this.litN++;
+    if (this.litSum < 2500) return;
+    const avg = this.litSum / this.litN;
+    this.litSum = this.litN = 0;
+    this.litSlow = avg > 50 ? this.litSlow + 1 : 0;
+    if (this.litSlow < 2) return;
+    this.litSlow = 0;
+    if (this.litQ > 0) {
+      this.litQ--;
+      this.world.say(`빛 계산이 버거워 빛 화질을 '${["낮음", "보통", "높음"][this.litQ]}'으로 낮췄어요`, C.cyan);
+    } else if (!this.q.has("debug")) {
+      this.litOn = false;
+      this.world.say("이 컴퓨터에서는 빛 효과가 너무 느려서 껐어요. L 로 다시 켤 수 있어요", C.gold);
     }
   }
 
@@ -275,7 +306,7 @@ export class Game {
 
   private get cheat() {
     const q = this.q;
-    return q.has("god") || q.has("sword") || q.has("floor") || Number(q.get("t") || 0) > 0 || q.get("w") === "all";
+    return this.litRun || q.has("god") || q.has("sword") || q.has("floor") || Number(q.get("t") || 0) > 0 || q.get("w") === "all";
   }
 
   isArmed(id: string) { return this.armed === id && this.armedT > 0; }
@@ -307,8 +338,33 @@ export class Game {
     this.snd.startMusic();
   }
 
+  // 타이틀의 '빛의 한 판': 1층 10분을 어둠 속에서 빛과 그림자를 계산해 그리며 해 봐요. 기록·캐시·저장은 건드리지 않아요.
+  startLit() {
+    if (this.loading) return;
+    this.snd.init();
+    const w = this.world;
+    w.endMulti();
+    w.sword = swordById("wood");
+    w.perks = {};
+    w.makerShield = false;
+    w.reset(Number(this.q.get("t") || 0), 1);
+    w.hero.weapons = { bolt: 2, blades: 1 };
+    w.vendorT = 1e9;
+    if (this.q.has("god")) { w.hero.maxHp = w.hero.hp = 99999; }
+    this.litRun = true;
+    this.litQ = this.settings.quality;
+    this.litSum = this.litN = this.litSlow = 0;
+    this.begin();
+    this.runActive = false;
+    this.litStat = { lights: 0, shadows: 0 };
+    if (!this.light) this.light = new Lighting();
+    this.litOn = this.light.ok;
+    if (!this.litOn) { this.light = null; w.say("이 컴퓨터에서는 빛 효과를 켤 수 없어요. 보통 화면으로 해요", C.gold); }
+  }
+
   startRun() {
     if (this.loading) return;
+    this.litRun = false;
     this.snd.init();
     const w = this.world;
     w.endMulti();
@@ -367,7 +423,9 @@ export class Game {
   }
 
   restart() {
-    if (this.confirm("restart")) this.startRun();
+    if (!this.confirm("restart")) return;
+    if (this.litRun) this.startLit();
+    else this.startRun();
   }
 
   openSettings(from: "title" | "pause") {
@@ -592,6 +650,7 @@ export class Game {
   equip(id: string) {
     const w = this.world;
     if (!this.inv.swords.includes(id) || (w.sword.id === id && this.inv.sword === id)) return;
+    if (this.litRun) { this.snd.play("click"); this.shopSay("빛의 한 판은 나무검으로만 해요", false); return; }
     const sw = swordById(id);
     if (swordBroken(w.bag, sw)) { this.snd.play("click"); this.shopSay(`${sw.name}은 부러졌어요. 작업대에서 쇠조각 3개로 고쳐요`, false); return; }
     this.inv.sword = id;
@@ -694,6 +753,7 @@ export class Game {
     if (this.mp) { this.mp.leave(); this.mp = null; this.world.endMulti(); this.leaveAsk = false; this.mpResult = null; }
     this.saveRun();
     this.runActive = false;
+    this.litRun = false;
     this.scene = "title";
     this.menu = "main";
     this.armed = "";
@@ -738,6 +798,17 @@ export class Game {
     const c = e.code;
     if (c === "KeyM") { this.toggleMute(); return; }
     if (c === "KeyF") { this.toggleFull(); return; }
+    if (c === "KeyL" && this.litRun && this.scene === "play") {
+      this.litOn = !!this.light?.ok && !this.litOn;
+      this.litSum = this.litN = this.litSlow = 0;
+      this.world.say(this.litOn ? "빛 효과 켬" : "빛 효과 끔 (보통 화면)", C.gold);
+      return;
+    }
+    if (c === "KeyK" && this.litRun && this.scene === "play" && this.light && this.litOn) {
+      this.light.view = (this.light.view + 1) % 4;
+      this.world.say(["완성 화면", "빛만 보기", "그림자 지도 (빨강=불투명한 물체)", "표면 방향"][this.light.view], C.gold);
+      return;
+    }
     if (c === "KeyV") {
       this.toggleRumble();
       this.world.say(this.settings.rumble ? "진동 켬" : "진동 끔", C.cyan);
@@ -828,7 +899,7 @@ export class Game {
       case "over":
       case "win":
         if (this.lockT > 0) break;
-        if (c === "Enter" || c === "KeyR") this.startRun();
+        if (c === "Enter" || c === "KeyR") { if (this.litRun) this.startLit(); else this.startRun(); }
         else if (c === "Escape") this.toTitle();
         break;
     }
@@ -1265,7 +1336,8 @@ export class Game {
     if (mpLive && (sc === "market" || sc === "inv" || sc === "bless" || sc === "levelup")) this.holdStep(dt);
 
     if (sc === "play") {
-      this.watchPerf(raw);
+      if (this.litRun && this.litOn) this.watchLit(raw);
+      else this.watchPerf(raw);
       w.hold = false;
       const k = this.keys;
       w.input.x = (k.has("KeyD") || k.has("ArrowRight") ? 1 : 0) - (k.has("KeyA") || k.has("ArrowLeft") ? 1 : 0) + pad.x;
@@ -1324,19 +1396,28 @@ export class Game {
       const calm = cur === "pause" || cur === "levelup" || cur === "bless" || cur === "settings" || cur === "inv" || cur === "clear" || cur === "mpend";
       const shake = calm || this.gadgetOn("calm") ? { x: 0, y: 0 } : this.fx.shakeOffset();
       this.renderer.draw(g, w, shake, this.t);
+      if (this.litRun && this.litOn && this.light) {
+        if (this.light.apply(g, this.canvas, this.renderer, w, shake, this.t, this.litQ)) this.litStat = { lights: this.light.lights, shadows: this.light.casters };
+        else { this.litOn = false; w.say("빛 효과를 끌게요. 이 화면에서는 쓸 수 없어요", C.gold); }
+      }
       this.renderer.postProcess(g, this.canvas, w, this.t);
       if (cur === "play" && w.duel) drawDuelHud(this, g, this.t);
       else if (cur === "play") {
         drawHud(this, g, !!w.cine);
+        if (this.litRun) drawLitHud(this, g);
         if (this.mp) drawMpHud(this, g);
         if (w.cine) drawCine(g, w.cine);
-        else if (w.floorIntro > 0) drawFloorIntro(g, w.floor, w.floorIntro, FLOOR_INTRO, Math.round((floorHpMul(w.floor) - 1) * 100));
+        else if (w.floorIntro > 0) {
+          if (this.litRun) drawLitIntro(g, w.floorIntro, FLOOR_INTRO);
+          else drawFloorIntro(g, w.floor, w.floorIntro, FLOOR_INTRO, Math.round((floorHpMul(w.floor) - 1) * 100));
+        }
       } else if (cur === "bless") { drawHud(this, g, true); drawBless(this, g, this.t); }
       else if (cur === "levelup") { if (this.rerollFail > 0) this.rerollFail -= dt; drawHud(this, g, true); drawLevelUp(this, g, this.t); }
       else if (cur === "pause") { drawHud(this, g, true); drawPause(this, g); }
       else if (cur === "inv") drawInventory(this, g, this.t);
       else if (cur === "settings") { drawHud(this, g, true); drawSettings(this, g, this.t); }
       else if (cur === "clear") drawClear(this, g, this.t);
+      else if (this.litRun && (cur === "win" || cur === "over")) drawLitEnd(this, g, this.t, cur === "win");
       else if (cur === "mpend") {
         if (this.mpResult?.wait && this.mp?.mode === "race") this.mpResult = this.raceResult(false);
         drawMpEnd(this, g);
@@ -1388,6 +1469,13 @@ export class Game {
 
   private finish() {
     const w = this.world;
+    if (this.litRun) {
+      this.runActive = false;
+      this.snd.stopMusic();
+      this.lockT = 0.8;
+      this.scene = w.state === "dead" ? "over" : "win";
+      return;
+    }
     if (w.state === "cleared") { this.finishFloor(); return; }
     if (this.mp) { if (this.mp.mode === "race") this.finishRaceRun(); else this.finishMulti(); return; }
     const won = w.state === "won";

@@ -1,6 +1,6 @@
 {
   "name": "dalmuri-survivor-desktop",
-  "version": "8.0.0",
+  "version": "9.0.0",
   "description": "달무리 서바이버 - 은빛 엘프와 함께 탑 10층을 오르는 생존 액션 게임",
   "private": true,
   "main": "main.js",

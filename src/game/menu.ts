@@ -38,11 +38,12 @@ export function drawTitle(G: Game, g: G, t: number) {
   bankChip(g, W - 40, 56, G.inv.bank);
 
   if (G.menu === "main") {
-    btn(G, g, x, 422, 420, 72, "스토리 모드", () => G.openStart(), true, 30, { sub: "혼자서 탑 10층에 도전해요" });
-    btn(G, g, x, 506, 420, 62, "멀티플레이", () => G.openMulti(), false, 25, { sub: "협동 · 경쟁 · 대전  ·  방 코드로 최대 4명" });
-    btn(G, g, x, 580, 420, 50, "설정", () => G.openSettings("title"), false, 21);
-    if (G.best.floor > 0) txt(g, `스토리 최고 기록  ${G.best.floor}층 · ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치`, x, 660, 16, "#ffe27a", "left", 700);
-    txt(g, "Enter 또는 Space 로 스토리 모드를 시작해요", x, 690, 15, "#9a92d8", "left", 600);
+    btn(G, g, x, 416, 420, 66, "스토리 모드", () => G.openStart(), true, 28, { sub: "혼자서 탑 10층에 도전해요" });
+    btn(G, g, x, 490, 420, 54, "멀티플레이", () => G.openMulti(), false, 23, { sub: "협동 · 경쟁 · 대전  ·  방 코드로 최대 4명" });
+    btn(G, g, x, 552, 420, 54, "빛의 한 판", () => G.startLit(), false, 23, { sub: "10분 · 빛과 그림자를 계산해 그리는 2D 라이트 체험" });
+    btn(G, g, x, 614, 420, 42, "설정", () => G.openSettings("title"), false, 19);
+    if (G.best.floor > 0) txt(g, `스토리 최고 기록  ${G.best.floor}층 · ${fmtTime(G.best.time)} 생존 · ${G.best.kills}마리 처치`, x, 679, 16, "#ffe27a", "left", 700);
+    txt(g, "Enter 또는 Space 로 스토리 모드를 시작해요", x, 703, 14, "#9a92d8", "left", 600);
   } else {
     const run = G.run;
     const info = run ? `${run.floor}층 · ${fmtTime(run.time)} 지점 · Lv.${run.lvl} · ${swordById(run.sword).name}` : "저장된 판이 없어요";
