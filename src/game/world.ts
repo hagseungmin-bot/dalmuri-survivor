@@ -158,7 +158,7 @@ export class World {
   blades: { x: number; y: number; a: number }[] = [];
   timers: { t: number; fn: () => void }[] = [];
   bladeAng = 0;
-  input = { x: 0, y: 0, dash: false, slash: false, parry: false, gather: false, gatherHold: false, potion: false, bomb: false, aim: false, ax: 0, ay: 0 };
+  input = { x: 0, y: 0, fwd: false, back: false, left: false, right: false, art1: false, art2: false, dash: false, slash: false, parry: false, gather: false, gatherHold: false, potion: false, bomb: false, aim: false, ax: 0, ay: 0 };
   shrooms: Shroom[] = [];
   nodes: MatNode[] = [];
   drops: MatDrop[] = [];
@@ -2110,6 +2110,7 @@ export class World {
       const i = this.input;
       i.x = i.y = 0;
       i.dash = i.slash = i.parry = i.potion = i.bomb = i.gather = i.gatherHold = false;
+      i.fwd = i.back = i.left = i.right = i.art1 = i.art2 = false;
       h.vx = h.vy = 0;
       h.dashT = 0;
       h.inv = Math.max(h.inv, 0.4);
@@ -2164,8 +2165,9 @@ export class World {
     // 앞쪽을 보는 만큼은 천천히 따라가고, 미끄러질 때는 줄여서 차 둘레를 빙글빙글 돌지 않게 해요.
     const k = 1 - 0.65 * c.drift;
     const a = Math.min(1, dt * 2.2);
-    this.lead.x += (clamp(c.vx * 0.3 + dx * sp * 0.1, -330, 330) * k - this.lead.x) * a;
-    this.lead.y += (clamp(c.vy * 0.3 + dy * sp * 0.1, -190, 190) * k - this.lead.y) * a;
+    const fast = clamp((sp - 840) / 690, 0, 1);
+    this.lead.x += (clamp(c.vx * 0.3 + dx * sp * 0.1, -330 - 240 * fast, 330 + 240 * fast) * k - this.lead.x) * a;
+    this.lead.y += (clamp(c.vy * 0.3 + dy * sp * 0.1, -190 - 150 * fast, 190 + 150 * fast) * k - this.lead.y) * a;
     const tx = spec.x + this.lead.x;
     const ty = spec.y + this.lead.y;
     const d = this.calm ? 14.8 : 8.6;
@@ -2177,9 +2179,9 @@ export class World {
       this.cam.x += this.camV.x * h;
       this.cam.y += this.camV.y * h;
     }
-    const zt = 1 - 0.15 * Math.min(1, sp / 840) - 0.1 * c.boostK;
+    const zt = 1 - 0.15 * Math.min(1, sp / 840) - 0.1 * c.boostK - 0.11 * fast - 0.05 * c.heat;
     this.zoomV += ((zt - this.zoom) * 40 - this.zoomV * 8) * dt;
-    this.zoom = clamp(this.zoom + this.zoomV * dt, 0.74, 1.1);
+    this.zoom = clamp(this.zoom + this.zoomV * dt, 0.62, 1.1);
   }
 
   // 카메라를 (x, y) 만큼 밀었다가 되돌아오게 하고, z 만큼 확대했다가 돌아오게 해요.

@@ -1,7 +1,7 @@
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 
 // 자동차 소리를 만들 때 매 순간 알려 주는 값이에요.
-export interface Drive { sp: number; gas: number; slide: number; brake: number; dt: number; boost?: number }
+export interface Drive { sp: number; gas: number; slide: number; brake: number; dt: number; boost?: number; charge?: number }
 interface Eng {
   src: (OscillatorNode | AudioBufferSourceNode)[];
   nodes: AudioNode[];
@@ -157,6 +157,51 @@ export class Sound {
         this.tone(70, 0.4, "sine", 0.5, 38);
         this.noise(0.12, 0.3, 3000, 900, "bandpass", 0.02);
         break;
+      case "chargeLv": {
+        const f = 520 * (1 + 0.35 * pitch);
+        this.tone(f, 0.12, "square", 0.08, f * 2);
+        this.tone(f * 2, 0.22, "triangle", 0.08, 0, 0.06);
+        this.noise(0.08, 0.18, 5000, 1500, "bandpass");
+        break;
+      }
+      case "rocket": {
+        const k = 0.7 + 0.15 * pitch;
+        this.noise(0.5 + 0.2 * pitch, 0.4 * k, 450, 7500, "bandpass");
+        this.tone(80, 0.8, "sawtooth", 0.22 * k, 760 + 180 * pitch);
+        this.tone(64, 0.65, "sine", 0.62 * k, 28);
+        this.noise(0.14, 0.4, 4200, 700, "bandpass");
+        this.tone(1800, 0.1, "square", 0.06, 300, 0.01);
+        break;
+      }
+      case "wave": {
+        const k = 0.7 + 0.15 * pitch;
+        this.tone(150, 0.75, "sine", 0.62 * k, 32);
+        this.noise(0.6, 0.45 * k, 2000, 140, "lowpass");
+        this.tone(320, 0.32, "square", 0.1, 60);
+        this.tone(1300, 0.45, "triangle", 0.09, 260, 0.03);
+        break;
+      }
+      case "jump":
+        this.tone(170, 0.28, "sine", 0.3, 560);
+        this.noise(0.22, 0.2, 400, 2600, "bandpass");
+        this.tone(900 + 160 * pitch, 0.08, "triangle", 0.07, 1500, 0.2);
+        break;
+      case "slam": {
+        const k = 0.7 + 0.15 * pitch;
+        this.tone(115, 0.55, "sine", 0.72 * k, 26);
+        this.noise(0.4, 0.5 * k, 1000, 110, "lowpass");
+        this.noise(0.12, 0.3, 2800, 600, "bandpass");
+        this.tone(260, 0.2, "square", 0.08, 70);
+        break;
+      }
+      case "beam": {
+        const k = 0.7 + 0.15 * pitch;
+        this.noise(0.55, 0.34 * k, 6500, 1100, "bandpass");
+        this.tone(1900, 0.55, "sawtooth", 0.12 * k, 280);
+        this.tone(880, 0.45, "sine", 0.12, 440);
+        this.tone(70, 0.4, "sine", 0.4, 40);
+        break;
+      }
       case "pop": this.noise(0.08, 0.3, 1400, 200, "bandpass"); this.tone(160 * pitch, 0.09, "square", 0.12, 60); break;
       case "launch": this.noise(0.4, 0.2, 400, 3200, "bandpass"); this.tone(280, 0.3, "sine", 0.18, 900); break;
       case "splat": this.tone(230, 0.2, "sine", 0.34, 70); this.noise(0.14, 0.26, 900, 180, "lowpass"); this.tone(620, 0.1, "sine", 0.1, 200, 0.03); break;
@@ -185,7 +230,9 @@ export class Sound {
     while (gi < GEARS.length - 2 && sp >= GEARS[gi + 1]) gi++;
     const ratio = (sp - GEARS[gi]) / (GEARS[gi + 1] - GEARS[gi]);
     const base = 0.2 + 0.78 * Math.min(1, ratio);
-    const want = d.gas > 0.05 ? base + 0.12 * d.gas * (1 - ratio) : 0.12 + 0.6 * (base - 0.2);
+    const ch = d.charge ?? 0;
+    let want = d.gas > 0.05 ? base + 0.12 * d.gas * (1 - ratio) : 0.12 + 0.6 * (base - 0.2);
+    if (ch > 0.02) want = Math.max(want, 0.5 + 0.5 * ch);
     e.rpm += (want - e.rpm) * Math.min(1, d.dt * (want > e.rpm ? 9 : 5));
     const bst = d.boost ?? 0;
     const f = (52 + e.rpm * 150) * (1 + 0.1 * bst);
@@ -201,9 +248,9 @@ export class Sound {
     e.o[1].frequency.setTargetAtTime(f * 0.5, t, 0.03);
     e.o[2].frequency.setTargetAtTime(f * 2.01, t, 0.03);
     e.lp.frequency.setTargetAtTime(330 + e.rpm * 1500 + d.gas * 700, t, 0.04);
-    e.lfo.frequency.setTargetAtTime(6 + e.rpm * 26, t, 0.05);
-    e.lfoG.gain.setTargetAtTime(0.32 * (1 - e.rpm * 0.8), t, 0.05);
-    e.g.gain.setTargetAtTime(0.05 + 0.055 * d.gas + 0.035 * e.rpm + 0.04 * bst, t, 0.05);
+    e.lfo.frequency.setTargetAtTime(6 + e.rpm * 26 + 14 * ch, t, 0.05);
+    e.lfoG.gain.setTargetAtTime(0.32 * (1 - e.rpm * 0.8) + 0.28 * ch, t, 0.05);
+    e.g.gain.setTargetAtTime(0.05 + 0.055 * d.gas + 0.035 * e.rpm + 0.04 * bst + 0.06 * ch, t, 0.05);
     e.sg.gain.setTargetAtTime(d.slide * 0.11, t, 0.04);
     e.sqf.frequency.setTargetAtTime(1500 + 1400 * d.slide + 500 * Math.sin(performance.now() * 0.013), t, 0.05);
     e.wg.gain.setTargetAtTime(Math.pow(Math.min(1, sp), 1.5) * 0.09 + 0.09 * bst, t, 0.1);

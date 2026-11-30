@@ -2,6 +2,7 @@ import { buildEnemySprites, type EnemySprite } from "./art_enemy";
 import { makeBg, makeCircle, makeDecor, makeFog, makeGem, makeHeart, makeVignette, type DecorKind, type Hero } from "./art";
 import { drawNpc } from "./art_npc";
 import { BOOST_RGB, CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carPt } from "./car";
+import { drawBeamWedge } from "./carfx";
 import { MATS, VENDOR_NAME, matIcon } from "./craft";
 import { ENEMIES } from "./data";
 import { flyHeight } from "./fling";
@@ -272,7 +273,7 @@ export class Renderer {
     };
     // 자동차는 바닥에 납작한 그림이라 몬스터·나무와 같이 y 순서로 세워요.
     let carLeft = !!w.car;
-    const carY = w.car ? w.car.y : 0;
+    const carY = w.car ? w.car.y + (w.car.airH > 1 ? 99999 : 0) : 0;
     const putCar = (y: number) => {
       if (!carLeft || carY > y) return;
       carLeft = false;
@@ -291,6 +292,7 @@ export class Renderer {
     this.drawCarSmoke(g, w);
     if (!this.lit) this.drawCarLight(g, w);
     this.drawCarTrail(g, w);
+    if (!this.lit && w.car?.beam) drawBeamWedge(g, w.car.beam);
 
     g.globalCompositeOperation = "lighter";
     this.drawBlades(g, w, t);
@@ -493,10 +495,12 @@ export class Renderer {
   drawCarShadow(g: CanvasRenderingContext2D, w: World) {
     const c = w.car;
     if (!c || c.born < 0.2) return;
+    const up = c.airH;
     g.save();
-    g.translate(c.x + 6, c.y + 10);
+    g.translate(c.x + 6 + up * 0.25, c.y + 10 + up * 0.3);
     g.rotate(c.ang);
-    g.fillStyle = `rgba(2,0,12,${0.38 * c.born})`;
+    if (up > 1) g.scale(1 - up / 1200, 1 - up / 1200);
+    g.fillStyle = `rgba(2,0,12,${0.38 * c.born * (1 - Math.min(0.55, up / 420))})`;
     g.beginPath();
     g.roundRect(-70 * CAR_S, -37 * CAR_S, 140 * CAR_S, 74 * CAR_S, 26);
     g.fill();
@@ -508,12 +512,14 @@ export class Renderer {
     const a = carArt();
     if (!c || !a) return;
     if (c.x < x0 - 120 || c.x > x1 + 120 || c.y < y0 - 120 || c.y > y1 + 120) return;
-    const k = CAR_S * (1 + (1 - c.born) * 0.5);
+    const up = c.airH;
+    const k = CAR_S * (1 + (1 - c.born) * 0.5) * (1 + up / 700);
     const dw = CAR_W * k, dh = CAR_H * k, oy = -CAR_CY * k;
     g.save();
     const j = c.jit;
-    g.translate(c.x + (j > 0.01 ? (Math.random() - 0.5) * j * 3 : 0), c.y + (j > 0.01 ? (Math.random() - 0.5) * j * 3 : 0));
+    g.translate(c.x + (j > 0.01 ? (Math.random() - 0.5) * j * 3 : 0), c.y - up * 0.55 + (j > 0.01 ? (Math.random() - 0.5) * j * 3 : 0));
     g.rotate(c.ang - Math.PI / 2 + (j > 0.01 ? (Math.random() - 0.5) * j * 0.012 : 0));
+    if (c.art === "jump" && c.heat > 0.02) g.scale(1 + 0.06 * c.heat, 1 - 0.05 * c.heat);
     g.globalAlpha = c.born;
     g.drawImage(a.img, -dw / 2, oy, dw, dh);
     if (this.lit) {
@@ -534,6 +540,17 @@ export class Renderer {
       if (c.flash > 0) {
         g.globalAlpha = Math.min(1, c.flash) * 0.75;
         g.drawImage(a.sil, -dw / 2, oy, dw, dh);
+      }
+      if (c.art && c.heat > 0.04) {
+        g.globalCompositeOperation = "lighter";
+        g.globalAlpha = Math.min(0.5, 0.06 + 0.4 * c.heat) * (0.75 + 0.25 * Math.sin(c.t * 34));
+        g.drawImage(c.artLv ? a.heat[c.artLv - 1] : a.sil, -dw / 2, oy, dw, dh);
+        g.globalCompositeOperation = "source-over";
+      }
+      if (c.beamK > 0.04) {
+        g.globalCompositeOperation = "lighter";
+        drawGlow(g, "255,244,205", 0, 58 * k, 36 + 60 * c.beamK, 0.25 + 0.45 * c.beamK);
+        g.globalCompositeOperation = "source-over";
       }
     }
     g.restore();

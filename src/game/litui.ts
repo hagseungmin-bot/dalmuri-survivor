@@ -1,4 +1,4 @@
-import { BOOST_CSS, BOOST_RGB } from "./car";
+import { ARTS, BOOST_CSS, BOOST_RGB, artDef, type ArtId, type Car } from "./car";
 import type { Game } from "./index";
 import { btn, drawHeroPortrait, outlined, panel, txt } from "./ui";
 import { C, H, TAU, W, clamp, drawGlow, fmtTime, hash2 } from "./util";
@@ -91,7 +91,8 @@ function drawCarHud(G: Game, g: G) {
   panel(g, cx - 210, y, 420, 58, "140,220,255", 0.78);
   outlined(g, `${Math.round(c.sp * 220)}`, cx - 142, y + 31, 34, c.boostK > 0.3 ? BOOST_CSS[blv] : "#fff", "right");
   if (c.ign > 0.24) outlined(g, "시동 거는 중…", cx, y - 40, 24, "#ffe27a");
-  if (c.drifting || c.charge > 0.05) {
+  if (c.art) drawArtGauge(G, g, c, cx, y - 24);
+  else if (c.drifting || c.charge > 0.05) {
     const lv = c.charge >= 3.4 ? 3 : c.charge >= 2.2 ? 2 : c.charge >= 1 ? 1 : 0;
     const bw2 = 300, bx2 = cx - bw2 / 2, by2 = y - 20;
     g.fillStyle = "rgba(0,0,0,.55)";
@@ -111,6 +112,54 @@ function drawCarHud(G: Game, g: G) {
   g.fillRect(bx, y + 26, bw * hp, 12);
   txt(g, `로드킬 ${c.kills}`, cx + 160, y + 31, 18, "#ffe27a", "center", 900);
   outlined(g, "E 내리기  ·  W S 가속·후진  ·  A D 핸들  ·  Space 핸드브레이크로 드리프트 → 부스트", cx, y + 76, 15, "#d8d2ff");
+  drawArtList(g, c);
+}
+
+// 모으는 중인 기술의 이름과 충전 막대예요. 1·2·3단계마다 색이 바뀌어요.
+function drawArtGauge(G: Game, g: G, c: Car, cx: number, by: number) {
+  const d = artDef(c.art as ArtId);
+  const bw = 340, bx = cx - bw / 2, total = d.lv[2] * 1.06;
+  const k = clamp(c.artT / total, 0, 1);
+  const lv = c.artLv;
+  const rgb = lv ? BOOST_RGB[lv - 1] : "232,228,255";
+  const css = lv ? BOOST_CSS[lv - 1] : "#e8e4ff";
+  const pulse = lv === 3 ? 0.65 + 0.35 * Math.sin(G.t * 26) : 1;
+  g.fillStyle = "rgba(0,0,0,.62)";
+  g.fillRect(bx - 3, by - 3, bw + 6, 18);
+  g.save();
+  g.globalAlpha = pulse;
+  g.fillStyle = `rgb(${rgb})`;
+  g.fillRect(bx, by, bw * k, 12);
+  g.restore();
+  g.fillStyle = "rgba(255,255,255,.75)";
+  for (const m of [d.lv[0], d.lv[1], d.lv[2]]) g.fillRect(bx + (bw * m) / total - 1, by - 3, 2, 18);
+  const state = ["모으는 중…", "1단계", "2단계", "MAX! 지금 손을 떼요"][lv];
+  txt(g, `${d.name}  ${state}`, cx, by - 16, lv === 3 ? 20 : 18, css, "center", 900);
+}
+
+// 왼쪽에 충전 기술 목록을 보여 줘요. 멈춰 있을 때만 설명까지 보이고, 달릴 때는 작고 흐리게 줄어요.
+function drawArtList(g: G, c: Car) {
+  const full = c.sp < 0.15 && (!c.art || artDef(c.art).stop);
+  const x = 14, y = 168, w = full ? 236 : 188, row = full ? 46 : 23, head = full ? 38 : 28;
+  g.save();
+  if (!full) g.globalAlpha = 0.62;
+  panel(g, x, y, w, head + 4 + row * ARTS.length, "140,220,255", 0.7);
+  txt(g, "충전 기술", x + 14, y + (full ? 20 : 15), full ? 16 : 13, "#bfeaff", "left", 900);
+  if (full) txt(g, "꾹 눌러 모으고, 떼면 발동", x + w - 12, y + 20, 12, "#9fc8e0", "right", 700);
+  ARTS.forEach((a, i) => {
+    const ry = y + head + i * row;
+    const on = c.art === a.id;
+    const wait = c.cool > 0 && !c.art;
+    if (on) {
+      g.fillStyle = "rgba(255,226,122,.2)";
+      g.fillRect(x + 6, ry - 2, w - 12, row - 3);
+    }
+    const mid = full ? ry + 10 : ry + row / 2 - 2;
+    txt(g, a.name, x + 14, mid, full ? 16 : 13, on ? "#ffe27a" : wait ? "#8f9bb0" : "#fff", "left", 900);
+    txt(g, a.keys, x + w - 12, mid, full ? 14 : 11.5, on ? "#ffe27a" : "#8fe9ff", "right", 900);
+    if (full) txt(g, a.tip, x + 14, ry + 29, 11.5, on ? "#fff3c0" : "#aab6d0", "left", 700);
+  });
+  g.restore();
 }
 
 function stat(g: G, x: number, y: number, w: number, label: string, value: string, color = "#fff") {

@@ -1,4 +1,5 @@
 import { BOOST_RGB, CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carPt, type Car } from "./car";
+import { drawBeamWedge } from "./carfx";
 import { MATS } from "./craft";
 import { ENEMIES } from "./data";
 import { LightGL, PAD, layout, type Light } from "./lightgl";
@@ -96,7 +97,7 @@ export class Lighting {
       n++;
     }
     const ca = carArt();
-    if (car && ca && car.born > 0.4 && Math.abs(car.x - camX) < mx + 120 && Math.abs(car.y - camY) < my + 120) {
+    if (car && ca && car.born > 0.4 && car.airH < 24 && Math.abs(car.x - camX) < mx + 120 && Math.abs(car.y - camY) < my + 120) {
       const k = CAR_S * (1 + (1 - car.born) * 0.5);
       g.save();
       g.translate(car.x, car.y);
@@ -186,9 +187,10 @@ export class Lighting {
     if (car.lamps) {
       for (const [f, s] of LAMPS) {
         const p = carPt(car, f, s);
-        put(out, p.x, p.y, 90, 780, [1, 0.93, 0.74], 2.1 * a, 12, 34, true, 0.32, [cs, sn, 0.8, 0.17]);
+        put(out, p.x, p.y, 90, 780 * (1 + 0.5 * car.beamK), [1, 0.93, 0.74], 2.1 * a * (1 + 1.2 * car.beamK), 12, 34, true, 0.32, [cs, sn, 0.8, 0.17]);
       }
     }
+    if (car.heat > 0.05 && car.art && car.art !== "beam") put(small, car.x, car.y, 30, 240 + 160 * car.heat, lin(BOOST_RGB[Math.max(0, car.artLv - 1)]), 1.7 * car.heat, 18, 0, false);
     if (car.boostK > 0.05) {
       const p = carPt(car, -64 * CAR_S, 0);
       put(small, p.x, p.y, 24, 260 + 120 * car.boostK, lin(BOOST_RGB[Math.max(0, car.boostLv - 1)]), 2.2 * car.boostK * a, 14, 0, false);
@@ -222,7 +224,19 @@ export class Lighting {
       const p = carPt(car, -62 * CAR_S, 0);
       drawGlow(g, BOOST_RGB[Math.max(0, car.boostLv - 1)], px(p.x), py(p.y), (60 + 50 * car.boostK) * zm, 0.8 * car.boostK);
     }
+    if (car.beamK > 0.04) {
+      const p = carPt(car, 60 * CAR_S, 0);
+      drawGlow(g, "255,244,205", px(p.x), py(p.y), (50 + 90 * car.beamK) * zm, 0.7 * car.beamK);
+    }
     g.restore();
+    if (car.beam) {
+      g.save();
+      g.translate(W / 2, H / 2);
+      g.scale(zm, zm);
+      g.translate(-camX, -camY);
+      drawBeamWedge(g, car.beam);
+      g.restore();
+    }
   }
 
   // 한 프레임: 지금까지 그린 화면(canvas)에 빛과 그림자를 입혀서 g 에 다시 그려요.

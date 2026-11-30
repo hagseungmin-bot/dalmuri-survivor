@@ -49,6 +49,7 @@ export class Game {
   keys = new Set<string>();
   settings = { music: 0.5, sfx: 0.7, quality: 2, rumble: true, fast: false, calm: false };
   mouseL = false;
+  mouseR = false;
   rerollFail = 0;
   best = { floor: 0, time: 0, kills: 0 };
   seenIntro = false;
@@ -141,7 +142,7 @@ export class Game {
     };
     on(window, "keydown", (e: KeyboardEvent) => this.onKey(e));
     on(window, "keyup", (e: KeyboardEvent) => this.keys.delete(e.code));
-    on(window, "blur", () => { this.keys.clear(); this.mouseL = false; if (this.scene === "play") this.pause(); });
+    on(window, "blur", () => { this.keys.clear(); this.mouseL = false; this.mouseR = false; if (this.scene === "play") this.pause(); });
     on(window, "resize", () => this.fit());
     on(window, "pagehide", () => this.saveRun());
     on(document, "visibilitychange", () => { if (document.hidden) this.saveRun(); });
@@ -153,9 +154,9 @@ export class Game {
       if (this.scene !== "play") return;
       if (this.world.cine) this.skipCine();
       else if (e.button === 0) this.mouseL = true;
-      else if (e.button === 2) this.world.input.parry = true;
+      else if (e.button === 2) { this.world.input.parry = true; this.mouseR = true; }
     });
-    on(window, "pointerup", () => { this.mouseL = false; });
+    on(window, "pointerup", () => { this.mouseL = false; this.mouseR = false; });
     on(canvas, "contextmenu", (e: Event) => e.preventDefault());
     this.world.rumble = (p, ms) => this.rumble(p, ms);
     const ro = new ResizeObserver(() => this.fit());
@@ -1232,6 +1233,7 @@ export class Game {
     const i = w.input;
     i.x = i.y = 0;
     i.dash = i.slash = i.parry = i.potion = i.bomb = i.gather = i.gatherHold = false;
+    i.fwd = i.back = i.left = i.right = i.art1 = i.art2 = false;
     w.hold = true;
     w.update(dt);
     if (w.state !== "play") {
@@ -1257,7 +1259,7 @@ export class Game {
 
   private pad() {
     const p = navigator.getGamepads?.()[0];
-    if (!p) return { x: 0, y: 0, dash: false, slash: false, gather: false, aim: false, ax: 0, ay: 0 };
+    if (!p) return { x: 0, y: 0, dash: false, slash: false, gather: false, rocket: false, spin: false, jump: false, beam: false, aim: false, ax: 0, ay: 0 };
     const dz = (v: number) => (Math.abs(v) < 0.2 ? 0 : v);
     const prev = this.padPrev;
     const now = p.buttons.map((b) => b.pressed);
@@ -1299,7 +1301,7 @@ export class Game {
     if (this.scene === "inv" && (edge(4) || edge(5))) this.setInvTab(edge(4) ? -1 : 1);
     const rx = dz(p.axes[2] || 0), ry = dz(p.axes[3] || 0);
     const hero = this.world.hero;
-    return { slash: !!now[2], gather: !!now[3], aim: Math.hypot(rx, ry) > 0.4, ax: hero.x + rx * 200, ay: hero.y + ry * 200, x: dz(p.axes[0] || 0) + (now[15] ? 1 : 0) - (now[14] ? 1 : 0), y: dz(p.axes[1] || 0) + (now[13] ? 1 : 0) - (now[12] ? 1 : 0), dash: !!(now[0] || now[5] || now[7]) };
+    return { slash: !!now[2], gather: !!now[3], rocket: !!now[2], spin: !!now[1], jump: !!now[11], beam: !!now[10], aim: Math.hypot(rx, ry) > 0.4, ax: hero.x + rx * 200, ay: hero.y + ry * 200, x: dz(p.axes[0] || 0) + (now[15] ? 1 : 0) - (now[14] ? 1 : 0), y: dz(p.axes[1] || 0) + (now[13] ? 1 : 0) - (now[12] ? 1 : 0), dash: !!(now[0] || now[5] || now[7]) };
   }
 
   private frame(now: number) {
@@ -1347,11 +1349,19 @@ export class Game {
       w.input.y = (k.has("KeyS") || k.has("ArrowDown") ? 1 : 0) - (k.has("KeyW") || k.has("ArrowUp") ? 1 : 0) + pad.y;
       w.input.dash = k.has("Space") || k.has("ShiftLeft") || k.has("ShiftRight") || pad.dash;
       w.input.slash = this.mouseL || k.has("KeyJ") || pad.slash;
+      const kf = k.has("KeyW") || k.has("ArrowUp"), kb = k.has("KeyS") || k.has("ArrowDown");
+      const kl = k.has("KeyA") || k.has("ArrowLeft"), kr = k.has("KeyD") || k.has("ArrowRight");
+      w.input.fwd = kf || pad.y < -0.45 || pad.rocket;
+      w.input.back = kb || pad.y > 0.45 || pad.rocket;
+      w.input.left = kl || pad.x < -0.45 || pad.spin;
+      w.input.right = kr || pad.x > 0.45 || pad.spin;
+      w.input.art1 = this.mouseL || k.has("KeyJ") || pad.jump;
+      w.input.art2 = this.mouseR || k.has("KeyQ") || pad.beam;
       w.input.gatherHold = k.has("KeyE") || pad.gather;
       if (pad.aim) { w.input.aim = true; w.input.ax = pad.ax; w.input.ay = pad.ay; }
       else if (this.mx >= 0) { w.input.aim = true; w.input.ax = w.cam.x + (this.mx - W / 2) / w.zoom; w.input.ay = w.cam.y + (this.my - H / 2) / w.zoom; }
       else w.input.aim = false;
-      if (this.leaveAsk) w.input.slash = w.input.parry = false;
+      if (this.leaveAsk) w.input.slash = w.input.parry = w.input.art1 = w.input.art2 = false;
       w.update(dt * (w.slowT > 0 ? 0.45 : 1), !this.mp && this.gadgetOn("fast") ? FAST_MUL : 1);
       this.snd.intensity = w.duel ? (w.duel.ph === "fight" ? 2 : 1) : w.time < 60 ? 0 : w.time < 240 ? 1 : 2;
       if (w.state === "play" && w.pending > 0) { w.wantMarket = false; this.beginBless(); }
@@ -1384,7 +1394,7 @@ export class Game {
     }
     const car = w.car;
     w.calm = this.gadgetOn("calm");
-    if (sc === "play" && car?.occ && !car.wreck && !w.cine) this.snd.engine({ sp: car.sp, gas: car.gas, slide: car.slide, brake: car.brake, dt, boost: car.boostK });
+    if (sc === "play" && car?.occ && !car.wreck && !w.cine) this.snd.engine({ sp: car.sp, gas: car.gas, slide: car.slide, brake: car.brake, dt, boost: car.boostK, charge: car.lock > 0.5 ? car.heat : 0 });
     else this.snd.engine(null);
     this.snd.setDrive(sc === "play" && !!car?.occ && !car.wreck && !w.cine);
     if (this.mpMsg.t > 0) this.mpMsg.t -= dt;
