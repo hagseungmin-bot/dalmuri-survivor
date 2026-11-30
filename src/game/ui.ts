@@ -378,7 +378,7 @@ function matsRow(G: Game, g: G) {
 function edgeArrow(G: Game, g: G, wx: number, wy: number, rgb: string, size = 1, label = "") {
   const w = G.world;
   const h = w.hero;
-  const sx = wx - w.cam.x + W / 2, sy = wy - w.cam.y + H / 2;
+  const sx = (wx - w.cam.x) * w.zoom + W / 2, sy = (wy - w.cam.y) * w.zoom + H / 2;
   if (sx > 30 && sx < W - 30 && sy > 90 && sy < H - 130) return;
   const a = Math.atan2(wy - h.y, wx - h.x);
   const mx = Math.min(W / 2 - 46, Math.max(-(W / 2 - 46), Math.cos(a) * 2000));
@@ -407,7 +407,7 @@ function edgeArrow(G: Game, g: G, wx: number, wy: number, rgb: string, size = 1,
 
 function fieldMarks(G: Game, g: G) {
   const w = G.world;
-  const at = (x: number, y: number) => [x - w.cam.x + W / 2, y - w.cam.y + H / 2] as const;
+  const at = (x: number, y: number) => [(x - w.cam.x) * w.zoom + W / 2, (y - w.cam.y) * w.zoom + H / 2] as const;
   w.shrooms.forEach((s, i) => {
     if (i === w.near && w.target === "shroom") {
       const [sx, sy] = at(s.x, s.y);

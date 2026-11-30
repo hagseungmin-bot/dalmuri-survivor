@@ -1,3 +1,4 @@
+import { flyStep } from "./fling";
 import { C, TAU, rand } from "./util";
 import type { World } from "./world";
 
@@ -20,6 +21,10 @@ export function updateEnemies(w: World, dt: number) {
     e.flash -= dt;
     e.slow -= dt;
     e.bladeCd -= dt;
+    if (e.fly) {
+      flyStep(w, e, dt);
+      continue;
+    }
     if (e.frozen > 0) {
       e.frozen -= dt;
       e.x += e.kx * dt;

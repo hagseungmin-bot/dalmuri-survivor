@@ -1,7 +1,7 @@
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 
 // 자동차 소리를 만들 때 매 순간 알려 주는 값이에요.
-export interface Drive { sp: number; gas: number; slide: number; brake: number; dt: number }
+export interface Drive { sp: number; gas: number; slide: number; brake: number; dt: number; boost?: number }
 interface Eng {
   src: (OscillatorNode | AudioBufferSourceNode)[];
   nodes: AudioNode[];
@@ -14,6 +14,16 @@ interface Eng {
 }
 // 기어 다섯 단: 속도(0~1)가 이 구간을 지날 때마다 엔진 회전이 올랐다 내려가요.
 const GEARS = [0, 0.18, 0.37, 0.57, 0.78, 1.5];
+
+// 달릴 때 나오는 신나는 곡: Am - G - F - E, 한 마디 16칸
+const DRIVE_CHORDS = [
+  { bass: 33, tones: [57, 60, 64] },
+  { bass: 31, tones: [55, 59, 62] },
+  { bass: 29, tones: [53, 57, 60] },
+  { bass: 28, tones: [52, 56, 59] },
+];
+// 칸 번호 → [화음 몇 번째 음, 옥타브 올림]
+const HOOK: Record<number, [number, number]> = { 0: [2, 12], 3: [1, 24], 6: [2, 24], 8: [0, 24], 10: [2, 24], 12: [1, 24], 14: [0, 24] };
 
 // Am - F - C - G, 16 steps per bar
 const CHORDS = [
@@ -38,6 +48,9 @@ export class Sound {
   private next = 0;
   private step = 0;
   private playing = false;
+  private drive = false;
+  private driveWant = false;
+  private gasPrev = 0;
 
   init() {
     if (this.ctx) {
@@ -104,7 +117,7 @@ export class Sound {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     const now = ctx.currentTime;
-    const gap: Record<string, number> = { hit: 0.045, kill: 0.04, shot: 0.05, gem: 0.03, blade: 0.08, zap: 0.08, thump: 0.05, clank: 0.1 };
+    const gap: Record<string, number> = { hit: 0.045, kill: 0.04, shot: 0.05, gem: 0.03, blade: 0.08, zap: 0.08, thump: 0.05, clank: 0.1, launch: 0.06, splat: 0.04, strike: 0.05, pop: 0.05 };
     if (gap[name] && now - (this.last[name] || 0) < gap[name]) return;
     this.last[name] = now;
     switch (name) {
@@ -131,10 +144,23 @@ export class Sound {
       case "bell": this.tone(1318, 0.9, "sine", 0.12); this.tone(1976, 0.9, "sine", 0.06); this.tone(1568, 1, "sine", 0.08, 0, 0.18); break;
       case "door": this.tone(170, 0.14, "square", 0.1, 80); this.noise(0.07, 0.22, 2200, 500, "bandpass"); this.tone(1100, 0.035, "square", 0.05, 0, 0.11); break;
       case "ignite":
-        for (let i = 0; i < 3; i++) this.tone(64 + i * 7, 0.1, "sawtooth", 0.11, 48, 0.12 + i * 0.11);
-        this.tone(52, 0.5, "sawtooth", 0.13, 100, 0.46);
-        this.noise(0.4, 0.1, 500, 200, "lowpass", 0.46);
+        for (let i = 0; i < 5; i++) this.tone(58 + i * 3 + (i % 2) * 6, 0.1, "sawtooth", 0.12, 44, i * 0.105);
+        this.noise(0.54, 0.05, 900, 400, "bandpass");
+        this.tone(50, 0.7, "sawtooth", 0.2, 110, 0.54);
+        this.tone(100, 0.4, "square", 0.06, 220, 0.54);
+        this.noise(0.5, 0.2, 700, 200, "lowpass", 0.54);
+        this.noise(0.1, 0.3, 2500, 500, "bandpass", 0.54);
         break;
+      case "boost":
+        this.noise(0.7, 0.34, 500, 6500, "bandpass");
+        this.tone(120 * (1 + 0.15 * pitch), 0.55, "sawtooth", 0.2, 520 + 160 * pitch);
+        this.tone(70, 0.4, "sine", 0.5, 38);
+        this.noise(0.12, 0.3, 3000, 900, "bandpass", 0.02);
+        break;
+      case "pop": this.noise(0.08, 0.3, 1400, 200, "bandpass"); this.tone(160 * pitch, 0.09, "square", 0.12, 60); break;
+      case "launch": this.noise(0.4, 0.2, 400, 3200, "bandpass"); this.tone(280, 0.3, "sine", 0.18, 900); break;
+      case "splat": this.tone(230, 0.2, "sine", 0.34, 70); this.noise(0.14, 0.26, 900, 180, "lowpass"); this.tone(620, 0.1, "sine", 0.1, 200, 0.03); break;
+      case "strike": this.noise(0.05, 0.34, 4200, 1500, "bandpass"); this.tone(1000 * pitch, 0.08, "square", 0.08, 340); this.tone(190, 0.1, "sine", 0.2, 80); break;
       case "thump": this.tone(135 * pitch, 0.2, "sine", 0.42, 42); this.noise(0.14, 0.34, 1100 * pitch, 160); break;
       case "clank": this.noise(0.2, 0.3, 2800, 700, "bandpass"); this.tone(320, 0.22, "square", 0.08, 120); this.tone(1900, 0.07, "triangle", 0.05, 600); this.tone(120, 0.18, "sine", 0.3, 50); break;
       case "craft": this.tone(520, 0.08, "square", 0.06, 0, 0); this.tone(780, 0.1, "triangle", 0.1, 1040, 0.07); this.noise(0.08, 0.12, 4000, 1500, "bandpass", 0.02); break;
@@ -161,17 +187,26 @@ export class Sound {
     const base = 0.2 + 0.78 * Math.min(1, ratio);
     const want = d.gas > 0.05 ? base + 0.12 * d.gas * (1 - ratio) : 0.12 + 0.6 * (base - 0.2);
     e.rpm += (want - e.rpm) * Math.min(1, d.dt * (want > e.rpm ? 9 : 5));
-    const f = 52 + e.rpm * 150;
+    const bst = d.boost ?? 0;
+    const f = (52 + e.rpm * 150) * (1 + 0.1 * bst);
+    if (this.gasPrev > 0.6 && d.gas < 0.2 && sp > 0.5) {
+      const n = 1 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < n; i++) {
+        this.noise(0.08, 0.26, 1400, 200, "bandpass", i * 0.07 + Math.random() * 0.03);
+        this.tone(150 + Math.random() * 40, 0.08, "square", 0.1, 60, i * 0.07);
+      }
+    }
+    this.gasPrev = d.gas;
     e.o[0].frequency.setTargetAtTime(f, t, 0.03);
     e.o[1].frequency.setTargetAtTime(f * 0.5, t, 0.03);
     e.o[2].frequency.setTargetAtTime(f * 2.01, t, 0.03);
     e.lp.frequency.setTargetAtTime(330 + e.rpm * 1500 + d.gas * 700, t, 0.04);
     e.lfo.frequency.setTargetAtTime(6 + e.rpm * 26, t, 0.05);
     e.lfoG.gain.setTargetAtTime(0.32 * (1 - e.rpm * 0.8), t, 0.05);
-    e.g.gain.setTargetAtTime(0.05 + 0.055 * d.gas + 0.035 * e.rpm, t, 0.05);
+    e.g.gain.setTargetAtTime(0.05 + 0.055 * d.gas + 0.035 * e.rpm + 0.04 * bst, t, 0.05);
     e.sg.gain.setTargetAtTime(d.slide * 0.11, t, 0.04);
     e.sqf.frequency.setTargetAtTime(1500 + 1400 * d.slide + 500 * Math.sin(performance.now() * 0.013), t, 0.05);
-    e.wg.gain.setTargetAtTime(Math.pow(Math.min(1, sp), 1.5) * 0.09, t, 0.1);
+    e.wg.gain.setTargetAtTime(Math.pow(Math.min(1, sp), 1.5) * 0.09 + 0.09 * bst, t, 0.1);
     e.wf.frequency.setTargetAtTime(350 + sp * 1900, t, 0.1);
   }
 
@@ -276,13 +311,51 @@ export class Sound {
     window.clearInterval(this.timer);
   }
 
+  // 차를 타면 다음 마디부터 신나는 곡으로 바뀌고, 내리면 원래 곡으로 돌아와요.
+  setDrive(on: boolean) {
+    this.driveWant = on;
+  }
+
   private schedule() {
     const ctx = this.ctx!;
-    const len = 60 / (116 + this.intensity * 6) / 4;
     while (this.next < ctx.currentTime + 0.25) {
-      this.note(this.step, this.next - ctx.currentTime);
+      if (this.step % 16 === 0) this.drive = this.driveWant;
+      const len = this.drive ? 60 / 148 / 4 : 60 / (116 + this.intensity * 6) / 4;
+      if (this.drive) this.driveNote(this.step, this.next - ctx.currentTime);
+      else this.note(this.step, this.next - ctx.currentTime);
       this.next += len;
       this.step++;
+    }
+  }
+
+  private driveNote(s: number, d: number) {
+    const ch = DRIVE_CHORDS[Math.floor(s / 16) % 4];
+    const i = s % 16;
+    const dest = this.mus;
+    if (i === 0) {
+      for (const n of ch.tones) {
+        this.tone(mtof(n), 1.6, "sawtooth", 0.026, 0, d, dest);
+        this.tone(mtof(n) * 1.006, 1.6, "sawtooth", 0.026, 0, d, dest);
+      }
+    }
+    if (i % 4 === 0) this.tone(150, 0.14, "sine", 0.55, 45, d, dest);
+    if (i === 4 || i === 12) {
+      this.noise(0.14, 0.26, 1900, 1100, "bandpass", d, dest);
+      this.tone(210, 0.09, "triangle", 0.16, 120, d, dest);
+    }
+    if (i % 4 === 2) this.noise(0.09, 0.1, 7500, 0, "highpass", d, dest);
+    else this.noise(0.03, 0.045, 8500, 0, "highpass", d, dest);
+    if (i % 2 === 0) {
+      const oct = [0, 0, 12, 0, 0, 12, 0, 12][(i / 2) % 8];
+      this.tone(mtof(ch.bass + oct), 0.13, "sawtooth", 0.1, 0, d, dest);
+      this.tone(mtof(ch.bass + oct), 0.13, "triangle", 0.26, 0, d, dest);
+    }
+    const arp = [0, 1, 2, 1][i % 4];
+    this.tone(mtof(ch.tones[arp] + 12), 0.1, "square", 0.028, 0, d, dest);
+    const hk = HOOK[i];
+    if (hk) {
+      this.tone(mtof(ch.tones[hk[0]] + hk[1]), 0.2, "sawtooth", 0.05, 0, d, dest);
+      this.tone(mtof(ch.tones[hk[0]] + hk[1]), 0.2, "triangle", 0.1, 0, d, dest);
     }
   }
 

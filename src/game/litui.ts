@@ -1,3 +1,4 @@
+import { BOOST_CSS, BOOST_RGB } from "./car";
 import type { Game } from "./index";
 import { btn, drawHeroPortrait, outlined, panel, txt } from "./ui";
 import { C, H, TAU, W, clamp, drawGlow, fmtTime, hash2 } from "./util";
@@ -51,21 +52,33 @@ function drawCarHud(G: Game, g: G) {
   const c = w.car;
   if (!c || c.wreck || !c.occ || w.cine) return;
   const v = Math.hypot(c.vx, c.vy);
-  const k = clamp((c.sp - 0.42) / 0.58, 0, 1);
+  const k = clamp((c.sp - 0.42) / 0.58 + c.boostK * 0.7, 0, 1.6);
+  const blv = Math.max(0, c.boostLv - 1);
+  if (c.boostK > 0.02) {
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    const gr = g.createRadialGradient(W / 2, H / 2, H * 0.36, W / 2, H / 2, H * 0.98);
+    gr.addColorStop(0, "rgba(0,0,0,0)");
+    gr.addColorStop(1, `rgba(${BOOST_RGB[blv]},${0.42 * c.boostK})`);
+    g.fillStyle = gr;
+    g.fillRect(0, 0, W, H);
+    g.restore();
+  }
   if (k > 0 && v > 1) {
     const dx = c.vx / v, dy = c.vy / v;
     g.save();
     g.lineCap = "round";
     g.globalCompositeOperation = "lighter";
-    for (let i = 0; i < 28; i++) {
+    const n = 28 + Math.round(20 * c.boostK);
+    for (let i = 0; i < n; i++) {
       const lat = (hash2(i, 4) - 0.5) * 1500;
       if (Math.abs(lat) < 190) continue;
       const ph = (G.t * (0.8 + hash2(i, 7) * 0.9) + hash2(i, 9)) % 1;
       const along = (0.5 - ph) * 1700;
       const len = (80 + hash2(i, 5) * 200) * (0.5 + k);
       const x = W / 2 + dx * along - dy * lat, y = H / 2 + dy * along + dx * lat;
-      g.globalAlpha = 0.2 * k * Math.sin(Math.PI * ph);
-      g.strokeStyle = "#cfe6ff";
+      g.globalAlpha = Math.min(0.6, 0.2 * k) * Math.sin(Math.PI * ph);
+      g.strokeStyle = c.boostK > 0.3 ? `rgb(${BOOST_RGB[blv]})` : "#cfe6ff";
       g.lineWidth = 1.5 + hash2(i, 6) * 2;
       g.beginPath();
       g.moveTo(x, y);
@@ -76,7 +89,19 @@ function drawCarHud(G: Game, g: G) {
   }
   const cx = W / 2, y = H - 196;
   panel(g, cx - 210, y, 420, 58, "140,220,255", 0.78);
-  outlined(g, `${Math.round(c.sp * 190)}`, cx - 142, y + 31, 34, "#fff", "right");
+  outlined(g, `${Math.round(c.sp * 220)}`, cx - 142, y + 31, 34, c.boostK > 0.3 ? BOOST_CSS[blv] : "#fff", "right");
+  if (c.ign > 0.24) outlined(g, "시동 거는 중…", cx, y - 40, 24, "#ffe27a");
+  if (c.drifting || c.charge > 0.05) {
+    const lv = c.charge >= 3.4 ? 3 : c.charge >= 2.2 ? 2 : c.charge >= 1 ? 1 : 0;
+    const bw2 = 300, bx2 = cx - bw2 / 2, by2 = y - 20;
+    g.fillStyle = "rgba(0,0,0,.55)";
+    g.fillRect(bx2 - 2, by2 - 2, bw2 + 4, 14);
+    g.fillStyle = lv ? `rgb(${BOOST_RGB[lv - 1]})` : "#e8e4ff";
+    g.fillRect(bx2, by2, bw2 * clamp(c.charge / 3.9, 0, 1), 10);
+    g.fillStyle = "rgba(255,255,255,.7)";
+    for (const m of [1, 2.2, 3.4]) g.fillRect(bx2 + (bw2 * m) / 3.9 - 1, by2 - 2, 2, 14);
+    txt(g, ["드리프트!", "부스트 충전", "슈퍼 부스트 충전", "울트라 부스트 충전"][lv], cx, by2 - 14, 17, lv ? BOOST_CSS[lv - 1] : "#e8e4ff", "center", 900);
+  }
   txt(g, "km/h", cx - 134, y + 38, 15, "#bfeaff", "left", 800);
   const bx = cx - 62, bw = 150, hp = clamp(c.hp / c.maxHp, 0, 1);
   txt(g, "차 상태", bx, y + 14, 13, "#bfeaff", "left", 800);
@@ -85,7 +110,7 @@ function drawCarHud(G: Game, g: G) {
   g.fillStyle = hp > 0.5 ? "#7ae8ff" : hp > 0.25 ? "#ffcc55" : `rgb(255,${Math.round(90 + 50 * Math.sin(G.t * 12))},80)`;
   g.fillRect(bx, y + 26, bw * hp, 12);
   txt(g, `로드킬 ${c.kills}`, cx + 160, y + 31, 18, "#ffe27a", "center", 900);
-  outlined(g, "E 내리기  ·  W S 가속·후진  ·  A D 핸들  ·  Space 핸드브레이크", cx, y + 76, 15, "#d8d2ff");
+  outlined(g, "E 내리기  ·  W S 가속·후진  ·  A D 핸들  ·  Space 핸드브레이크로 드리프트 → 부스트", cx, y + 76, 15, "#d8d2ff");
 }
 
 function stat(g: G, x: number, y: number, w: number, label: string, value: string, color = "#fff") {

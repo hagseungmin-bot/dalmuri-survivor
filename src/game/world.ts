@@ -1,5 +1,6 @@
 import { Sound } from "./audio";
 import { updateEnemies } from "./ai";
+import type { Fly } from "./fling";
 import { hurtCar, nearCar, toggleCar, updateCar, type Car } from "./car";
 import { CARDS, ENEMIES, isFinale, spawnTable, type Card, type EnemyType } from "./data";
 import { Fx } from "./fx";
@@ -17,6 +18,7 @@ export interface Enemy {
   boss: boolean; tier: number; burn: number; burnD: number; poi: number; poiD: number; dotT: number; dead: boolean; kx: number; ky: number; phase: number; ai: number; ai2: number; big: boolean;
   frozen: number;
   id: number; nx?: number; ny?: number;
+  fly?: Fly;
 }
 export interface Shot {
   x: number; y: number; vx: number; vy: number; dmg: number; pierce: number; life: number; r: number;
@@ -189,6 +191,11 @@ export class World {
   shroomT = 12;
   rumble: (power: number, ms: number) => void = () => {};
   cam = { x: 0, y: 0 };
+  camV = { x: 0, y: 0 };
+  lead = { x: 0, y: 0 };
+  zoom = 1;
+  zoomV = 0;
+  calm = false;
   time = 0;
   state: "play" | "dead" | "won" | "cleared" = "play";
   floor = 1;
@@ -373,7 +380,8 @@ export class World {
     for (const [t, w] of tb) { if ((r -= w) <= 0) { type = t; break; } }
     const a = rand(0, TAU);
     const f = this.focus();
-    this.spawnEnemy(type, f.x + Math.cos(a) * rand(700, 760), f.y + Math.sin(a) * rand(420, 470));
+    const zs = 1 / Math.min(1, this.zoom);
+    this.spawnEnemy(type, f.x + Math.cos(a) * rand(700, 760) * zs, f.y + Math.sin(a) * rand(420, 470) * zs);
   }
 
   get hpCoop() { return 1 + 0.4 * (this.coop - 1); }
@@ -2050,7 +2058,7 @@ export class World {
     const h = this.hero;
     if (h.inv > 0 || this.car?.occ) return;
     for (const e of this.enemies) {
-      if (e.dead || e.frozen > 0) continue;
+      if (e.dead || e.frozen > 0 || e.fly) continue;
       if (Math.hypot(e.x - h.x, e.y - h.y) < e.r * 0.78 + 13) {
         this.hurtHero(e.dmg);
         break;
@@ -2135,12 +2143,51 @@ export class World {
     for (let i = this.decals.length - 1; i >= 0; i--) if ((this.decals[i].life -= dt) <= 0) this.decals.splice(i, 1);
     for (let i = this.ghosts.length - 1; i >= 0; i--) if ((this.ghosts[i].life -= dt) <= 0) this.ghosts.splice(i, 1);
     const spec = up ? h : this.allies.find((a) => a.down <= 0) || h;
-    const lead = this.car?.occ ? 0.32 : 0.2;
-    this.cam.x += (spec.x + spec.vx * lead - this.cam.x) * Math.min(1, dt * 7);
-    this.cam.y += (spec.y + spec.vy * lead - this.cam.y) * Math.min(1, dt * 7);
+    const car = this.car;
+    if (car?.occ && !car.wreck) this.driveCam(car, spec, dt);
+    else {
+      this.camV.x = this.camV.y = this.zoomV = 0;
+      this.lead.x = this.lead.y = 0;
+      this.zoom += (1 - this.zoom) * Math.min(1, dt * 4);
+      this.cam.x += (spec.x + spec.vx * 0.2 - this.cam.x) * Math.min(1, dt * 7);
+      this.cam.y += (spec.y + spec.vy * 0.2 - this.cam.y) * Math.min(1, dt * 7);
+    }
     f.update(dt);
     if (!guest && this.time >= WIN_TIME && this.state === "play") this.endFloor();
     if (this.mp === "host" && this.down > 0 && this.state === "play" && this.allies.every((a) => a.down > 0)) this.wipe();
+  }
+
+  // 차를 타면 카메라가 용수철처럼 따라가요. 빨리 달릴수록 앞을 더 보고 화면이 넓어져요.
+  private driveCam(c: Car, spec: { x: number; y: number }, dt: number) {
+    const sp = Math.hypot(c.vx, c.vy);
+    const dx = Math.cos(c.ang), dy = Math.sin(c.ang);
+    // 앞쪽을 보는 만큼은 천천히 따라가고, 미끄러질 때는 줄여서 차 둘레를 빙글빙글 돌지 않게 해요.
+    const k = 1 - 0.65 * c.drift;
+    const a = Math.min(1, dt * 2.2);
+    this.lead.x += (clamp(c.vx * 0.3 + dx * sp * 0.1, -330, 330) * k - this.lead.x) * a;
+    this.lead.y += (clamp(c.vy * 0.3 + dy * sp * 0.1, -190, 190) * k - this.lead.y) * a;
+    const tx = spec.x + this.lead.x;
+    const ty = spec.y + this.lead.y;
+    const d = this.calm ? 14.8 : 8.6;
+    const n = Math.max(1, Math.ceil(dt / 0.025));
+    const h = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.camV.x += ((tx - this.cam.x) * 55 - this.camV.x * d) * h;
+      this.camV.y += ((ty - this.cam.y) * 55 - this.camV.y * d) * h;
+      this.cam.x += this.camV.x * h;
+      this.cam.y += this.camV.y * h;
+    }
+    const zt = 1 - 0.15 * Math.min(1, sp / 840) - 0.1 * c.boostK;
+    this.zoomV += ((zt - this.zoom) * 40 - this.zoomV * 8) * dt;
+    this.zoom = clamp(this.zoom + this.zoomV * dt, 0.74, 1.1);
+  }
+
+  // 카메라를 (x, y) 만큼 밀었다가 되돌아오게 하고, z 만큼 확대했다가 돌아오게 해요.
+  kickCam(x: number, y: number, z = 0) {
+    if (this.calm) return;
+    this.camV.x += x * 13;
+    this.camV.y += y * 13;
+    this.zoomV += z * 8;
   }
 
   endFloor() {

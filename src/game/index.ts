@@ -1349,7 +1349,7 @@ export class Game {
       w.input.slash = this.mouseL || k.has("KeyJ") || pad.slash;
       w.input.gatherHold = k.has("KeyE") || pad.gather;
       if (pad.aim) { w.input.aim = true; w.input.ax = pad.ax; w.input.ay = pad.ay; }
-      else if (this.mx >= 0) { w.input.aim = true; w.input.ax = w.cam.x + this.mx - W / 2; w.input.ay = w.cam.y + this.my - H / 2; }
+      else if (this.mx >= 0) { w.input.aim = true; w.input.ax = w.cam.x + (this.mx - W / 2) / w.zoom; w.input.ay = w.cam.y + (this.my - H / 2) / w.zoom; }
       else w.input.aim = false;
       if (this.leaveAsk) w.input.slash = w.input.parry = false;
       w.update(dt * (w.slowT > 0 ? 0.45 : 1), !this.mp && this.gadgetOn("fast") ? FAST_MUL : 1);
@@ -1383,8 +1383,10 @@ export class Game {
       this.fx.update(dt);
     }
     const car = w.car;
-    if (sc === "play" && car?.occ && !car.wreck && !w.cine) this.snd.engine({ sp: car.sp, gas: car.gas, slide: car.slide, brake: car.brake, dt });
+    w.calm = this.gadgetOn("calm");
+    if (sc === "play" && car?.occ && !car.wreck && !w.cine) this.snd.engine({ sp: car.sp, gas: car.gas, slide: car.slide, brake: car.brake, dt, boost: car.boostK });
     else this.snd.engine(null);
+    this.snd.setDrive(sc === "play" && !!car?.occ && !car.wreck && !w.cine);
     if (this.mpMsg.t > 0) this.mpMsg.t -= dt;
     this.mp?.tick(dt);
     if (this.armedT > 0 && (this.armedT -= dt) <= 0) this.armed = "";

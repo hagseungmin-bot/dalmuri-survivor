@@ -1,4 +1,4 @@
-import { CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carPt, type Car } from "./car";
+import { BOOST_RGB, CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carPt, type Car } from "./car";
 import { MATS } from "./craft";
 import { ENEMIES } from "./data";
 import { LightGL, PAD, layout, type Light } from "./lightgl";
@@ -65,12 +65,13 @@ export class Lighting {
     g.globalAlpha = 1;
     g.fillStyle = "#000";
     g.fillRect(0, 0, lw, lh);
-    g.setTransform(s, 0, 0, s, (PAD + W / 2 - camX) * s, (PAD + H / 2 - camY) * s);
+    const zm = w.zoom;
+    g.setTransform(s * zm, 0, 0, s * zm, (PAD + W / 2) * s - camX * s * zm, (PAD + H / 2) * s - camY * s * zm);
     g.fillStyle = "#fff";
-    const mx = W / 2 + PAD + 120, my = H / 2 + PAD + 160;
+    const mx = (W / 2 + PAD + 120) / zm, my = (H / 2 + PAD + 160) / zm;
     let n = 0;
     for (const e of w.enemies) {
-      if (e.dead || e.type === "ghost" || Math.abs(e.x - camX) > mx || Math.abs(e.y - camY) > my) continue;
+      if (e.dead || e.fly || e.type === "ghost" || Math.abs(e.x - camX) > mx || Math.abs(e.y - camY) > my) continue;
       const sz = ENEMIES[e.type].size;
       const bob = Math.sin(e.t * 8 + e.phase) * 0.05;
       const cy = e.y + (e.type === "bat" ? -6 : 0);
@@ -108,13 +109,13 @@ export class Lighting {
   }
 
   private gather(r: Renderer, w: World, camX: number, camY: number, t: number, quality: number) {
-    const ox = W / 2 - camX, oy = H / 2 - camY;
+    const zm = w.zoom;
     const out: Light[] = [];
     const small: Light[] = [];
     const add: AddLight = (to, x, y, z, rad, c, k, size, ign, shadow, haze = 0, cone) => {
-      const sx = x + ox, sy = y + oy;
-      if (sx < -PAD - rad || sx > W + PAD + rad || sy < -PAD - rad || sy > H + PAD + rad) return;
-      to.push({ x: sx, y: sy, z, r: rad, c: [c[0] * k, c[1] * k, c[2] * k], size, ign, shadow, haze, cone });
+      const sx = (x - camX) * zm + W / 2, sy = (y - camY) * zm + H / 2, R = rad * zm;
+      if (sx < -PAD - R || sx > W + PAD + R || sy < -PAD - R || sy > H + PAD + R) return;
+      to.push({ x: sx, y: sy, z: z * zm, r: R, c: [c[0] * k, c[1] * k, c[2] * k], size: size * zm, ign: ign * zm, shadow, haze, cone });
     };
     const h = w.hero;
     const car = w.car;
@@ -164,7 +165,8 @@ export class Lighting {
       if (d.kind === "crystal") add(out, d.x, d.y - 38, 52, 250, lin("90,190,255"), 1.5, 14, 30, true, 0.2);
       else if (d.kind === "mushroom") add(small, d.x, d.y - 20, 26, 150, lin(C.pink), 1.1, 8, 0, false);
     }
-    const near = (l: Light) => Math.hypot(l.x - (h.x + ox), l.y - (h.y + oy));
+    const hx = (h.x - camX) * zm + W / 2, hy = (h.y - camY) * zm + H / 2;
+    const near = (l: Light) => Math.hypot(l.x - hx, l.y - hy);
     small.sort((a, b) => near(a) - near(b));
     const cap = MAX_LIGHTS[quality];
     out.sort((a, b) => b.r * (b.c[0] + b.c[1] + b.c[2]) - a.r * (a.c[0] + a.c[1] + a.c[2]));
@@ -187,6 +189,10 @@ export class Lighting {
         put(out, p.x, p.y, 90, 780, [1, 0.93, 0.74], 2.1 * a, 12, 34, true, 0.32, [cs, sn, 0.8, 0.17]);
       }
     }
+    if (car.boostK > 0.05) {
+      const p = carPt(car, -64 * CAR_S, 0);
+      put(small, p.x, p.y, 24, 260 + 120 * car.boostK, lin(BOOST_RGB[Math.max(0, car.boostLv - 1)]), 2.2 * car.boostK * a, 14, 0, false);
+    }
     for (const [f, s] of TAILS) {
       const p = carPt(car, f, s);
       const k = (car.lamps ? 0.5 : 0.2) + 2.2 * car.brake;
@@ -198,18 +204,23 @@ export class Lighting {
   private carGlow(g: CanvasRenderingContext2D, w: World, camX: number, camY: number) {
     const car = w.car;
     if (!car || car.wreck || car.born < 0.3) return;
-    const ox = W / 2 - camX, oy = H / 2 - camY;
+    const zm = w.zoom;
+    const px = (x: number) => (x - camX) * zm + W / 2, py = (y: number) => (y - camY) * zm + H / 2;
     g.save();
     g.globalCompositeOperation = "lighter";
     if (car.lamps) {
       for (const [f, s] of LAMPS) {
         const p = carPt(car, f, s);
-        drawGlow(g, "255,244,205", p.x + ox, p.y + oy, 28, 0.7 * car.born);
+        drawGlow(g, "255,244,205", px(p.x), py(p.y), 28 * zm, 0.7 * car.born);
       }
     }
     for (const [f, s] of TAILS) {
       const p = carPt(car, f, s);
-      drawGlow(g, C.red, p.x + ox, p.y + oy, 20 + 30 * car.brake, (0.3 + 0.55 * car.brake) * car.born);
+      drawGlow(g, C.red, px(p.x), py(p.y), (20 + 30 * car.brake) * zm, (0.3 + 0.55 * car.brake) * car.born);
+    }
+    if (car.boostK > 0.05) {
+      const p = carPt(car, -62 * CAR_S, 0);
+      drawGlow(g, BOOST_RGB[Math.max(0, car.boostLv - 1)], px(p.x), py(p.y), (60 + 50 * car.boostK) * zm, 0.8 * car.boostK);
     }
     g.restore();
   }

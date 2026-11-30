@@ -1,9 +1,10 @@
 import { buildEnemySprites, type EnemySprite } from "./art_enemy";
 import { makeBg, makeCircle, makeDecor, makeFog, makeGem, makeHeart, makeVignette, type DecorKind, type Hero } from "./art";
 import { drawNpc } from "./art_npc";
-import { CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carPt } from "./car";
+import { BOOST_RGB, CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carPt } from "./car";
 import { MATS, VENDOR_NAME, matIcon } from "./craft";
 import { ENEMIES } from "./data";
+import { flyHeight } from "./fling";
 import { outlined } from "./ui";
 import { ALLY_RGB, C, H, HERO_H, TAU, W, drawGlow, glow, hash2, mk, orb, rand } from "./util";
 import { ARENA, DUEL_WINDUP, ZONE_START, bombPos, zoneScale, type Enemy, type World } from "./world";
@@ -71,10 +72,23 @@ export class Renderer {
     return c;
   }
 
-  drawBackground(g: CanvasRenderingContext2D, cx: number, cy: number) {
-    const ox = -Math.floor(mod(cx - W / 2, 512));
-    const oy = -Math.floor(mod(cy - H / 2, 512));
-    for (let x = ox; x < W; x += 512) for (let y = oy; y < H; y += 512) g.drawImage(this.bg, x, y);
+  drawBackground(g: CanvasRenderingContext2D, cx: number, cy: number, z = 1) {
+    if (z > 0.999) {
+      const ox = -Math.floor(mod(cx - W / 2, 512));
+      const oy = -Math.floor(mod(cy - H / 2, 512));
+      for (let x = ox; x < W; x += 512) for (let y = oy; y < H; y += 512) g.drawImage(this.bg, x, y);
+      return;
+    }
+    const s = 512 * z;
+    const ox = -mod(cx - W / (2 * z), 512) * z;
+    const oy = -mod(cy - H / (2 * z), 512) * z;
+    for (let i = 0; ox + i * s < W; i++) {
+      const xa = Math.round(ox + i * s), xb = Math.round(ox + (i + 1) * s);
+      for (let j = 0; oy + j * s < H; j++) {
+        const ya = Math.round(oy + j * s), yb = Math.round(oy + (j + 1) * s);
+        g.drawImage(this.bg, xa, ya, xb - xa + 1, yb - ya + 1);
+      }
+    }
   }
 
   drawHeroSprite(g: CanvasRenderingContext2D, x: number, feetY: number, face: number, alpha: number, tilt = 0, sx = 1, sy = 1, tex = this.hero.tex) {
@@ -94,10 +108,14 @@ export class Renderer {
     const q = this.quality;
     const camX = w.cam.x + shake.x;
     const camY = w.cam.y + shake.y;
-    this.drawBackground(g, camX, camY);
+    const z = w.zoom;
+    this.drawBackground(g, camX, camY, z);
     g.save();
-    g.translate(W / 2 - camX, H / 2 - camY);
-    const x0 = camX - W / 2 - 160, x1 = camX + W / 2 + 160, y0 = camY - H / 2 - 200, y1 = camY + H / 2 + 200;
+    g.translate(W / 2, H / 2);
+    g.scale(z, z);
+    g.translate(-camX, -camY);
+    const hw = W / 2 / z, hh = H / 2 / z;
+    const x0 = camX - hw - 160, x1 = camX + hw + 160, y0 = camY - hh - 200, y1 = camY + hh + 200;
     if (w.duel) this.drawArena(g, w, t, camX, camY);
 
     const vis = this.vis;
@@ -270,7 +288,9 @@ export class Renderer {
     this.drawPlayer(g, w, t);
     if (w.allies.length) this.drawAllies(g, w, t);
     if (w.dstrikes.length) this.drawDuelStrikes(g, w);
+    this.drawCarSmoke(g, w);
     if (!this.lit) this.drawCarLight(g, w);
+    this.drawCarTrail(g, w);
 
     g.globalCompositeOperation = "lighter";
     this.drawBlades(g, w, t);
@@ -491,8 +511,9 @@ export class Renderer {
     const k = CAR_S * (1 + (1 - c.born) * 0.5);
     const dw = CAR_W * k, dh = CAR_H * k, oy = -CAR_CY * k;
     g.save();
-    g.translate(c.x, c.y);
-    g.rotate(c.ang - Math.PI / 2);
+    const j = c.jit;
+    g.translate(c.x + (j > 0.01 ? (Math.random() - 0.5) * j * 3 : 0), c.y + (j > 0.01 ? (Math.random() - 0.5) * j * 3 : 0));
+    g.rotate(c.ang - Math.PI / 2 + (j > 0.01 ? (Math.random() - 0.5) * j * 0.012 : 0));
     g.globalAlpha = c.born;
     g.drawImage(a.img, -dw / 2, oy, dw, dh);
     if (this.lit) {
@@ -518,6 +539,67 @@ export class Renderer {
     g.restore();
   }
 
+  private puffImg: HTMLCanvasElement | null = null;
+
+  // 바퀴에서 올라오는 연기예요. 퍼지면서 옅어져요.
+  drawCarSmoke(g: CanvasRenderingContext2D, w: World) {
+    const c = w.car;
+    if (!c || !c.puffs.length) return;
+    if (!this.puffImg) {
+      const m = mk(64, 64);
+      const gr = m.g.createRadialGradient(32, 32, 2, 32, 32, 32);
+      gr.addColorStop(0, "rgba(214,208,240,.9)");
+      gr.addColorStop(0.55, "rgba(190,184,226,.45)");
+      gr.addColorStop(1, "rgba(170,164,210,0)");
+      m.g.fillStyle = gr;
+      m.g.fillRect(0, 0, 64, 64);
+      this.puffImg = m.c;
+    }
+    for (const p of c.puffs) {
+      const u = p.life / p.max;
+      const r = p.r * (1 + 3 * (1 - u));
+      g.globalAlpha = 0.5 * Math.min(1, p.k + 0.25) * Math.pow(u, 1.3);
+      g.drawImage(this.puffImg, p.x - r, p.y - r, r * 2, r * 2);
+    }
+    g.globalAlpha = 1;
+  }
+
+  // 빨리 달리면 브레이크등이 빛줄기로 길게 남고, 부스트 중에는 색 띠가 남아요.
+  drawCarTrail(g: CanvasRenderingContext2D, w: World) {
+    const c = w.car;
+    if (!c || c.trail.length < 2) return;
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    g.lineCap = "round";
+    for (let i = 1; i < c.trail.length; i++) {
+      const a = c.trail[i - 1], b = c.trail[i];
+      const u = b.life / 0.5;
+      const boosted = b.k > 1;
+      const rgb = boosted ? BOOST_RGB[Math.min(2, Math.max(0, Math.round(b.k) - 2))] : C.red;
+      if (boosted) {
+        g.globalAlpha = 0.16 * u;
+        g.fillStyle = `rgb(${rgb})`;
+        g.beginPath();
+        g.moveTo(a.x0, a.y0);
+        g.lineTo(b.x0, b.y0);
+        g.lineTo(b.x1, b.y1);
+        g.lineTo(a.x1, a.y1);
+        g.closePath();
+        g.fill();
+      }
+      g.strokeStyle = `rgb(${rgb})`;
+      g.globalAlpha = Math.min(1, u * (boosted ? 0.9 : 0.3 + 0.55 * b.k));
+      g.lineWidth = (boosted ? 6 : 3.5) * (0.3 + 0.7 * u);
+      g.beginPath();
+      g.moveTo(a.x0, a.y0);
+      g.lineTo(b.x0, b.y0);
+      g.moveTo(a.x1, a.y1);
+      g.lineTo(b.x1, b.y1);
+      g.stroke();
+    }
+    g.restore();
+  }
+
   // 전조등 빛줄기와 브레이크등이에요. 진짜 빛 계산을 못 쓰는 화면에서만 그려요.
   drawCarLight(g: CanvasRenderingContext2D, w: World) {
     const c = w.car;
@@ -529,10 +611,10 @@ export class Renderer {
       g.save();
       g.translate(p.x, p.y);
       g.rotate(c.ang);
-      g.globalAlpha = 0.9;
+      g.globalAlpha = 0.4;
       g.drawImage(this.beam, 0, -BEAM_H * 0.9 / 2, BEAM_L * 1.5, BEAM_H * 0.9);
       g.restore();
-      drawGlow(g, "255,244,205", p.x, p.y, 54, 0.8);
+      drawGlow(g, "255,244,205", p.x, p.y, 36, 0.5);
     }
     for (const [f, s] of TAILS) {
       const p = carPt(c, f, s);
@@ -790,7 +872,25 @@ export class Renderer {
     }
   }
 
+  // 차에 치여 날아가는 몬스터는 그림자는 땅에 남기고, 몸은 위로 떠서 빙글빙글 돌아요.
   drawEnemy(g: CanvasRenderingContext2D, e: Enemy) {
+    const fl = e.fly;
+    if (!fl) { this.drawEnemyBody(g, e); return; }
+    const lift = flyHeight(fl);
+    const cy0 = e.y - ENEMIES[e.type].size * 0.04;
+    g.fillStyle = "rgba(0,0,0,.32)";
+    g.beginPath();
+    g.ellipse(e.x, e.y + 8, e.r * (1.1 - 0.4 * Math.min(1, lift / 130)), e.r * 0.5, 0, 0, TAU);
+    g.fill();
+    g.save();
+    g.translate(e.x, cy0 - lift);
+    g.rotate(fl.spin * fl.t);
+    g.translate(-e.x, -cy0);
+    this.drawEnemyBody(g, e);
+    g.restore();
+  }
+
+  private drawEnemyBody(g: CanvasRenderingContext2D, e: Enemy) {
     const d = ENEMIES[e.type];
     const spr = this.sprites[e.type];
     const fi = Math.floor(e.t * (e.type === "bat" ? 9 : 4)) % 2;
