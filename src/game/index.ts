@@ -1,5 +1,6 @@
 import { loadHero } from "./art";
 import { Sound } from "./audio";
+import { loadCarArt, startCar } from "./car";
 import { MAT_IDS, MAT_MAX, applyCraft, applySupply, benchTotal, benchView, cleanBag, emptyMats, makeOffers, shieldById, supplyById, supplyCheck, swordBroken, type MatId, type Mats, type Recipe } from "./craft";
 import { Field } from "./field";
 import { Fx } from "./fx";
@@ -350,6 +351,8 @@ export class Game {
     w.reset(Number(this.q.get("t") || 0), 1);
     w.hero.weapons = { bolt: 2, blades: 1 };
     w.vendorT = 1e9;
+    loadCarArt();
+    startCar(w);
     if (this.q.has("god")) { w.hero.maxHp = w.hero.hp = 99999; }
     this.litRun = true;
     this.litQ = this.settings.quality;
@@ -1379,6 +1382,9 @@ export class Game {
     } else if (sc === "over" || sc === "win" || sc === "mpend" || sc === "title" || (sc === "settings" && this.settingsFrom === "title")) {
       this.fx.update(dt);
     }
+    const car = w.car;
+    if (sc === "play" && car?.occ && !car.wreck && !w.cine) this.snd.engine({ sp: car.sp, gas: car.gas, slide: car.slide, brake: car.brake, dt });
+    else this.snd.engine(null);
     if (this.mpMsg.t > 0) this.mpMsg.t -= dt;
     this.mp?.tick(dt);
     if (this.armedT > 0 && (this.armedT -= dt) <= 0) this.armed = "";
@@ -1395,6 +1401,7 @@ export class Game {
     else {
       const calm = cur === "pause" || cur === "levelup" || cur === "bless" || cur === "settings" || cur === "inv" || cur === "clear" || cur === "mpend";
       const shake = calm || this.gadgetOn("calm") ? { x: 0, y: 0 } : this.fx.shakeOffset();
+      this.renderer.lit = this.litRun && this.litOn && !!this.light;
       this.renderer.draw(g, w, shake, this.t);
       if (this.litRun && this.litOn && this.light) {
         if (this.light.apply(g, this.canvas, this.renderer, w, shake, this.t, this.litQ)) this.litStat = { lights: this.light.lights, shadows: this.light.casters };

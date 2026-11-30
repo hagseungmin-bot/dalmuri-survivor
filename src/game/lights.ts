@@ -1,11 +1,13 @@
+import { CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carPt, type Car } from "./car";
 import { MATS } from "./craft";
 import { ENEMIES } from "./data";
 import { LightGL, PAD, layout, type Light } from "./lightgl";
 import type { Renderer } from "./render";
-import { C, H, TAU, W, mk } from "./util";
+import { C, H, TAU, W, drawGlow, mk } from "./util";
 import { bombPos, type World } from "./world";
 
 type V3 = [number, number, number];
+type AddLight = (to: Light[], x: number, y: number, z: number, rad: number, c: V3, k: number, size: number, ign: number, shadow: boolean, haze?: number, cone?: Light["cone"]) => void;
 const cache = new Map<string, V3>();
 // "255,150,60" 같은 글자를 선형 빛깔로 바꿔요.
 function lin(rgb: string): V3 {
@@ -84,11 +86,22 @@ export class Lighting {
       n++;
     }
     const h = w.hero;
-    if (!(w.state === "dead" && w.endT > 0.1)) {
+    const car = w.car;
+    if (!(w.state === "dead" && w.endT > 0.1) && !car?.occ) {
       g.beginPath();
       g.ellipse(h.x, h.y + 36, 20, 14, 0, 0, TAU);
       g.ellipse(h.x, h.y + 4, 15, 28, 0, 0, TAU);
       g.fill();
+      n++;
+    }
+    const ca = carArt();
+    if (car && ca && car.born > 0.4 && Math.abs(car.x - camX) < mx + 120 && Math.abs(car.y - camY) < my + 120) {
+      const k = CAR_S * (1 + (1 - car.born) * 0.5);
+      g.save();
+      g.translate(car.x, car.y);
+      g.rotate(car.ang - Math.PI / 2);
+      g.drawImage(ca.sil, (-CAR_W * k) / 2, -CAR_CY * k, CAR_W * k, CAR_H * k);
+      g.restore();
       n++;
     }
     this.casters = n;
@@ -98,14 +111,18 @@ export class Lighting {
     const ox = W / 2 - camX, oy = H / 2 - camY;
     const out: Light[] = [];
     const small: Light[] = [];
-    const add = (to: Light[], x: number, y: number, z: number, rad: number, c: V3, k: number, size: number, ign: number, shadow: boolean, haze = 0) => {
+    const add: AddLight = (to, x, y, z, rad, c, k, size, ign, shadow, haze = 0, cone) => {
       const sx = x + ox, sy = y + oy;
       if (sx < -PAD - rad || sx > W + PAD + rad || sy < -PAD - rad || sy > H + PAD + rad) return;
-      to.push({ x: sx, y: sy, z, r: rad, c: [c[0] * k, c[1] * k, c[2] * k], size, ign, shadow, haze });
+      to.push({ x: sx, y: sy, z, r: rad, c: [c[0] * k, c[1] * k, c[2] * k], size, ign, shadow, haze, cone });
     };
     const h = w.hero;
+    const car = w.car;
+    const drv = !!car?.occ;
     const fl = 1 + 0.05 * Math.sin(t * 9) + 0.04 * Math.sin(t * 23.7 + 1.3) + 0.03 * Math.sin(t * 41);
-    add(out, h.x, h.y + 4, 90, 700 * (0.97 + 0.03 * fl), [1, 0.7, 0.4], 1.15 * fl, 22, 44, true, 0.5);
+    if (drv) add(out, h.x, h.y, 110, 360 * (0.97 + 0.03 * fl), [1, 0.7, 0.4], 0.46 * fl, 22, 110, true, 0.35);
+    else add(out, h.x, h.y + 4, 90, 700 * (0.97 + 0.03 * fl), [1, 0.7, 0.4], 1.15 * fl, 22, 44, true, 0.5);
+    if (car && car.born > 0.3) this.carLights(add, out, small, car, t);
     if (h.parryT > 0) add(out, h.x, h.y + 4, 70, 460, lin(w.bag.maker ? C.gold : C.white), 3 * Math.min(1, h.parryT / w.parryDur) + 0.6, 16, 44, true);
     if (h.dashT > 0) add(out, h.x, h.y + 10, 40, 260, lin(C.cyan), 1.8, 10, 40, true);
     for (const s of w.shots) add(out, s.x, s.y, 36, s.hostile ? 150 : 170 + s.r * 8, lin(s.rgb), s.hostile ? 1.8 : 2.3, 5, 14, true);
@@ -154,6 +171,49 @@ export class Lighting {
     return out.slice(0, cap).concat(small.slice(0, Math.max(6, cap - Math.min(out.length, cap) + 8)));
   }
 
+  // 자동차의 전조등(그림자까지 생겨요)·브레이크등·불타는 잔해예요.
+  private carLights(put: AddLight, out: Light[], small: Light[], car: Car, t: number) {
+    if (car.wreck) {
+      const fade = Math.max(0.25, 1 - car.wreckT / 16);
+      const fk = 0.8 + 0.2 * Math.sin(t * 17) + 0.12 * Math.sin(t * 31 + 1);
+      put(out, car.x, car.y - 6, 34, 330, lin(C.fire), 1.8 * fade * fk, 24, 90, true, 0.3);
+      return;
+    }
+    const cs = Math.cos(car.ang), sn = Math.sin(car.ang);
+    const a = 0.55 + 0.45 * car.born;
+    if (car.lamps) {
+      for (const [f, s] of LAMPS) {
+        const p = carPt(car, f, s);
+        put(out, p.x, p.y, 90, 780, [1, 0.93, 0.74], 2.1 * a, 12, 34, true, 0.32, [cs, sn, 0.8, 0.17]);
+      }
+    }
+    for (const [f, s] of TAILS) {
+      const p = carPt(car, f, s);
+      const k = (car.lamps ? 0.5 : 0.2) + 2.2 * car.brake;
+      put(small, p.x, p.y, 16, 150 + 120 * car.brake, lin("255,36,28"), k * a, 6, 0, false, 0, [-cs, -sn, 0.05, 0.55]);
+    }
+  }
+
+  // 전조등·브레이크등이 번지는 빛이에요. 빛 계산이 끝난 그림 위에 더해서 불이 켜진 느낌을 줘요.
+  private carGlow(g: CanvasRenderingContext2D, w: World, camX: number, camY: number) {
+    const car = w.car;
+    if (!car || car.wreck || car.born < 0.3) return;
+    const ox = W / 2 - camX, oy = H / 2 - camY;
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    if (car.lamps) {
+      for (const [f, s] of LAMPS) {
+        const p = carPt(car, f, s);
+        drawGlow(g, "255,244,205", p.x + ox, p.y + oy, 28, 0.7 * car.born);
+      }
+    }
+    for (const [f, s] of TAILS) {
+      const p = carPt(car, f, s);
+      drawGlow(g, C.red, p.x + ox, p.y + oy, 20 + 30 * car.brake, (0.3 + 0.55 * car.brake) * car.born);
+    }
+    g.restore();
+  }
+
   // 한 프레임: 지금까지 그린 화면(canvas)에 빛과 그림자를 입혀서 g 에 다시 그려요.
   apply(g: CanvasRenderingContext2D, canvas: HTMLCanvasElement, r: Renderer, w: World, shake: { x: number; y: number }, t: number, quality: number) {
     const gl = this.gl;
@@ -177,6 +237,7 @@ export class Lighting {
     g.globalAlpha = 1;
     g.drawImage(gl.canvas, 0, 0);
     g.restore();
+    this.carGlow(g, w, camX, camY);
     return true;
   }
 }

@@ -1,6 +1,6 @@
 import type { Game } from "./index";
 import { btn, drawHeroPortrait, outlined, panel, txt } from "./ui";
-import { C, H, TAU, W, clamp, drawGlow, fmtTime } from "./util";
+import { C, H, TAU, W, clamp, drawGlow, fmtTime, hash2 } from "./util";
 import { WIN_TIME } from "./world";
 
 type G = CanvasRenderingContext2D;
@@ -19,12 +19,13 @@ export function drawLitIntro(g: G, left: number, total: number) {
   g.scale(sc, sc);
   outlined(g, "빛의 한 판", 0, 0, 96, "#fff");
   txt(g, "빛이 닿는 곳만 보이고, 몬스터 뒤에는 그림자가 생겨요", 0, 68, 24, "#ffe9a8", "center", 800);
-  txt(g, "10분을 버텨 보세요  ·  L 빛 켜고 끄기  ·  K 보기 바꾸기", 0, 104, 19, "#c9c2ff", "center", 700);
+  txt(g, "10분을 버텨 보세요  ·  E 로 자동차를 타고 몬스터를 치어 보세요", 0, 104, 19, "#c9c2ff", "center", 700);
   g.restore();
 }
 
 // 빛의 한 판 화면 오른쪽 위 작은 안내예요.
 export function drawLitHud(G: Game, g: G) {
+  drawCarHud(G, g);
   const s = G.litStat;
   const view = ["", "빛만 보기", "그림자 지도", "표면 방향"][G.light?.view ?? 0];
   const line = G.litOn ? `빛 ${s.lights}개 · 그림자 ${s.shadows}개` : "빛 효과 꺼짐";
@@ -42,6 +43,49 @@ export function drawLitHud(G: Game, g: G) {
   row(line, 80, G.litOn ? "#ffe27a" : "#9a92d8", "800 15px Pretendard, sans-serif");
   if (view) row(`보기: ${view}`, 102, "#8fe9ff", "800 14px Pretendard, sans-serif");
   row(G.litOn ? "L 빛 끄기 · K 보기 바꾸기" : "L 빛 켜기", view ? 124 : 102, "#c9c2ff", "700 13px Pretendard, sans-serif");
+}
+
+// 자동차를 타고 있을 때 아래쪽 가운데에 속도와 차 상태를 보여 주고, 빠르면 바람줄기가 스쳐요.
+function drawCarHud(G: Game, g: G) {
+  const w = G.world;
+  const c = w.car;
+  if (!c || c.wreck || !c.occ || w.cine) return;
+  const v = Math.hypot(c.vx, c.vy);
+  const k = clamp((c.sp - 0.42) / 0.58, 0, 1);
+  if (k > 0 && v > 1) {
+    const dx = c.vx / v, dy = c.vy / v;
+    g.save();
+    g.lineCap = "round";
+    g.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 28; i++) {
+      const lat = (hash2(i, 4) - 0.5) * 1500;
+      if (Math.abs(lat) < 190) continue;
+      const ph = (G.t * (0.8 + hash2(i, 7) * 0.9) + hash2(i, 9)) % 1;
+      const along = (0.5 - ph) * 1700;
+      const len = (80 + hash2(i, 5) * 200) * (0.5 + k);
+      const x = W / 2 + dx * along - dy * lat, y = H / 2 + dy * along + dx * lat;
+      g.globalAlpha = 0.2 * k * Math.sin(Math.PI * ph);
+      g.strokeStyle = "#cfe6ff";
+      g.lineWidth = 1.5 + hash2(i, 6) * 2;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x - dx * len, y - dy * len);
+      g.stroke();
+    }
+    g.restore();
+  }
+  const cx = W / 2, y = H - 196;
+  panel(g, cx - 210, y, 420, 58, "140,220,255", 0.78);
+  outlined(g, `${Math.round(c.sp * 190)}`, cx - 142, y + 31, 34, "#fff", "right");
+  txt(g, "km/h", cx - 134, y + 38, 15, "#bfeaff", "left", 800);
+  const bx = cx - 62, bw = 150, hp = clamp(c.hp / c.maxHp, 0, 1);
+  txt(g, "차 상태", bx, y + 14, 13, "#bfeaff", "left", 800);
+  g.fillStyle = "rgba(0,0,0,.55)";
+  g.fillRect(bx, y + 26, bw, 12);
+  g.fillStyle = hp > 0.5 ? "#7ae8ff" : hp > 0.25 ? "#ffcc55" : `rgb(255,${Math.round(90 + 50 * Math.sin(G.t * 12))},80)`;
+  g.fillRect(bx, y + 26, bw * hp, 12);
+  txt(g, `로드킬 ${c.kills}`, cx + 160, y + 31, 18, "#ffe27a", "center", 900);
+  outlined(g, "E 내리기  ·  W S 가속·후진  ·  A D 핸들  ·  Space 핸드브레이크", cx, y + 76, 15, "#d8d2ff");
 }
 
 function stat(g: G, x: number, y: number, w: number, label: string, value: string, color = "#fff") {

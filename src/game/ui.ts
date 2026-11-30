@@ -421,6 +421,13 @@ function fieldMarks(G: Game, g: G) {
       outlined(g, `E 꾹 누르기  ·  ${m.name}`, sx, sy - 84, 21, `rgb(${m.rgb})`);
     } else edgeArrow(G, g, n.x, n.y, m.rgb, 0.8);
   });
+  const car = w.car;
+  if (car && !car.wreck && !car.occ) {
+    if (w.target === "car") {
+      const [sx, sy] = at(car.x, car.y);
+      outlined(g, "E  자동차 타기", sx, sy - 118, 24, "#bfeaff");
+    } else edgeArrow(G, g, car.x, car.y, "140,220,255", 1.1, "자동차");
+  }
   const v = w.vendor;
   if (v) {
     if (w.target === "vendor") {

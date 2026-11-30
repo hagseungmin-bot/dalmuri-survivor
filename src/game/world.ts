@@ -1,5 +1,6 @@
 import { Sound } from "./audio";
 import { updateEnemies } from "./ai";
+import { hurtCar, nearCar, toggleCar, updateCar, type Car } from "./car";
 import { CARDS, ENEMIES, isFinale, spawnTable, type Card, type EnemyType } from "./data";
 import { Fx } from "./fx";
 import { MATS, MAT_IDS, MAT_MAX, POTION_HEAL, VENDOR_NAME, cleanBag, newBag, shieldBroken, shieldById, type Bag, type MatId, type Offer, type VendorKind } from "./craft";
@@ -162,6 +163,7 @@ export class World {
   bombs: Bomb[] = [];
   zones: Zone[] = [];
   bag: Bag = newBag();
+  car: Car | null = null;
   vendor: Vendor | null = null;
   vendorT = 90;
   lastVendor: VendorKind | "" = "";
@@ -169,7 +171,7 @@ export class World {
   canWitch = true;
   canSmith = true;
   wantMarket = false;
-  target: "" | "shroom" | "node" | "vendor" = "";
+  target: "" | "shroom" | "node" | "vendor" | "car" = "";
   nearNode = -1;
   nodeT = 3;
   potionCd = 0;
@@ -240,6 +242,7 @@ export class World {
     };
     this.revived = false;
     this.duel = null;
+    this.car = null;
     this.clearNet();
     this.shrooms = []; this.arcs = []; this.cine = null; this.near = -1; this.shroomT = 12;
     this.input.slash = false; this.input.parry = false; this.input.gather = false; this.input.gatherHold = false; this.input.potion = false; this.input.bomb = false;
@@ -265,7 +268,7 @@ export class World {
   get dmgMul() { return 1 + 0.12 * this.fl("power") + (this.finale("power") ? 0.48 : 0); }
   get cdMul() { return Math.pow(0.93, this.fl("haste")) * (this.finale("haste") ? 0.8 : 1); }
   get speedMul() { return 1 + 0.06 * this.fl("speed") + (this.finale("speed") ? 0.26 : 0) + 0.03 * (this.perks.speed || 0); }
-  get magnetR() { return 95 * (1 + 0.35 * this.fl("magnet") + (this.finale("magnet") ? 1.3 : 0) + 0.15 * (this.perks.magnet || 0)); }
+  get magnetR() { return 95 * (1 + 0.35 * this.fl("magnet") + (this.finale("magnet") ? 1.3 : 0) + 0.15 * (this.perks.magnet || 0)) * (this.car?.occ ? 1.9 : 1); }
   get xpMul() { return 1 + 0.12 * this.fl("wisdom") + (this.finale("wisdom") ? 0.6 : 0) + 0.06 * (this.perks.wisdom || 0); }
   get cashMul() { return 1 + 0.15 * (this.perks.coin || 0); }
   get critP() { return 0.1 + 0.04 * (this.perks.crit || 0) + (this.finale("power") ? 0.15 : 0); }
@@ -455,6 +458,7 @@ export class World {
   hurtHero(dmg: number) {
     const h = this.hero;
     if (h.inv > 0 || this.state !== "play" || this.down > 0) return;
+    if (this.car?.occ) { hurtCar(this, dmg * 0.75); return; }
     if (h.parryT > 0) { this.parrySuccess(); return; }
     for (const n of this.nodes) n.prog = 0;
     h.hp -= dmg;
@@ -1241,6 +1245,11 @@ export class World {
     const sp = 235 * this.speedMul;
     h.dashCd -= dt;
     h.inv -= dt;
+    if (this.car?.occ) {
+      h.anim += dt * 2.2;
+      this.regen(dt);
+      return;
+    }
     if (inp.dash && h.dashCd <= 0 && h.dashT <= 0) {
       const dx = m > 0.1 ? ix : h.face;
       const dy = m > 0.1 ? iy : 0;
@@ -1266,9 +1275,14 @@ export class World {
     h.y += h.vy * dt;
     if (Math.abs(h.vx) > 25) h.face = h.vx > 0 ? 1 : -1;
     h.anim += dt * (Math.hypot(h.vx, h.vy) > 30 ? 9 : 2.2);
+    this.regen(dt);
+    if (Math.random() < dt * 22) this.fx.emit(h.x + rand(-16, 16), h.y + rand(30, 56), rand(-12, 12), rand(-40, -10), 0.9, 2.4, Math.random() < 0.5 ? C.violet : C.cyan, 1, 0);
+  }
+
+  private regen(dt: number) {
+    const h = this.hero;
     const reg = 0.6 * this.fl("regen") + (this.finale("regen") ? 2.4 : 0) + (this.finale("hp") ? 1 : 0) + 0.3 * (this.perks.regen || 0);
     if (reg) h.hp = Math.min(h.maxHp, h.hp + reg * dt);
-    if (Math.random() < dt * 22) this.fx.emit(h.x + rand(-16, 16), h.y + rand(30, 56), rand(-12, 12), rand(-40, -10), 0.9, 2.4, Math.random() < 0.5 ? C.violet : C.cyan, 1, 0);
   }
 
   get parryDur() { return (this.bag.maker ? MAKER_PARRY_TIME : PARRY_TIME) + 0.04 * (this.perks.parry || 0); }
@@ -1299,6 +1313,7 @@ export class World {
     h.slashCd -= dt;
     h.parryCd -= dt;
     h.parryFx -= dt;
+    if (this.car?.occ) { inp.slash = false; inp.parry = false; }
     if (h.parryT > 0) {
       h.parryT -= dt;
       this.parryShots();
@@ -1745,11 +1760,14 @@ export class World {
     const v = this.vendor;
     const vd = v ? Math.hypot(v.x - h.x, v.y - h.y) : Infinity;
     this.target = vd < 140 ? "vendor" : this.near >= 0 ? "shroom" : this.nearNode >= 0 ? "node" : "";
+    const car = this.car;
+    if (car && !car.wreck && (car.occ || (this.target === "" && nearCar(car, h)))) this.target = "car";
     const press = this.input.gather;
     this.input.gather = false;
     if (press) {
       if (this.target === "vendor") this.wantMarket = true;
       else if (this.target === "shroom") this.gather(this.near);
+      else if (this.target === "car") toggleCar(this);
     }
     if (this.target === "node" && this.input.gatherHold) {
       const n = this.nodes[this.nearNode];
@@ -2030,7 +2048,7 @@ export class World {
 
   private contact() {
     const h = this.hero;
-    if (h.inv > 0) return;
+    if (h.inv > 0 || this.car?.occ) return;
     for (const e of this.enemies) {
       if (e.dead || e.frozen > 0) continue;
       if (Math.hypot(e.x - h.x, e.y - h.y) < e.r * 0.78 + 13) {
@@ -2090,6 +2108,7 @@ export class World {
     }
     const up = this.down <= 0;
     if (up) { this.moveHero(dt); this.combat(dt); } else this.downTick(dt);
+    if (this.car) updateCar(this, dt);
     if (!guest) this.tickDots(dt);
     this.updateField(dt);
     if (!guest) {
@@ -2116,8 +2135,9 @@ export class World {
     for (let i = this.decals.length - 1; i >= 0; i--) if ((this.decals[i].life -= dt) <= 0) this.decals.splice(i, 1);
     for (let i = this.ghosts.length - 1; i >= 0; i--) if ((this.ghosts[i].life -= dt) <= 0) this.ghosts.splice(i, 1);
     const spec = up ? h : this.allies.find((a) => a.down <= 0) || h;
-    this.cam.x += (spec.x + spec.vx * 0.2 - this.cam.x) * Math.min(1, dt * 7);
-    this.cam.y += (spec.y + spec.vy * 0.2 - this.cam.y) * Math.min(1, dt * 7);
+    const lead = this.car?.occ ? 0.32 : 0.2;
+    this.cam.x += (spec.x + spec.vx * lead - this.cam.x) * Math.min(1, dt * 7);
+    this.cam.y += (spec.y + spec.vy * lead - this.cam.y) * Math.min(1, dt * 7);
     f.update(dt);
     if (!guest && this.time >= WIN_TIME && this.state === "play") this.endFloor();
     if (this.mp === "host" && this.down > 0 && this.state === "play" && this.allies.every((a) => a.down > 0)) this.wipe();

@@ -2,7 +2,7 @@ import Peer, { type DataConnection } from "peerjs";
 
 // 게임 버전이 같아야 같은 방에 들어올 수 있어요.
 export const NET_VER = 8;
-export const GAME_VER = "9.0";
+export const GAME_VER = "10.0";
 export const MAX_PLAYERS = 4;
 export const CODE_LEN = 5;
 const PREFIX = "dalmuri-room-";

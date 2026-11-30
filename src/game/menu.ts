@@ -191,10 +191,11 @@ export function drawSettings(G: Game, g: G, t: number) {
     ["전체화면 · 소리 · 진동", "F · M · V"],
     [`${FAST_MUL}배속 켜고 끄기 (산 뒤)`, "T"],
     ["패드", "X 베기 · B 패링 · Y 채집"],
+    ["자동차 (빛의 한 판)", "E 타기 · WASD · Space"],
   ];
   keys.forEach(([a, b], i) => {
-    txt(g, a, 760, 188 + i * 32, 17, "#b9b0ff", "left", 700);
-    txt(g, b, 1190, 188 + i * 32, 17, "#fff", "right", 800);
+    txt(g, a, 760, 188 + i * 29, 17, "#b9b0ff", "left", 700);
+    txt(g, b, 1190, 188 + i * 29, 17, "#fff", "right", 800);
   });
   g.fillStyle = "rgba(255,255,255,.12)";
   g.fillRect(760, 540, 430, 1);

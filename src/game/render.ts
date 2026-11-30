@@ -1,6 +1,7 @@
 import { buildEnemySprites, type EnemySprite } from "./art_enemy";
 import { makeBg, makeCircle, makeDecor, makeFog, makeGem, makeHeart, makeVignette, type DecorKind, type Hero } from "./art";
 import { drawNpc } from "./art_npc";
+import { CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carPt } from "./car";
 import { MATS, VENDOR_NAME, matIcon } from "./craft";
 import { ENEMIES } from "./data";
 import { outlined } from "./ui";
@@ -12,6 +13,29 @@ const KINDS: DecorKind[] = ["crystal", "mushroom", "stone", "pillar"];
 const mod = (a: number, n: number) => ((a % n) + n) % n;
 
 interface Other { y: number; kind: DecorKind; x: number }
+
+// 전조등 빛줄기 그림이에요(빛 효과를 못 쓰는 화면에서 써요). 폭이 다른 부채꼴을 겹쳐 가장자리를 부드럽게 해요.
+const BEAM_L = 360;
+const BEAM_H = 380;
+function makeBeam() {
+  const m = mk(BEAM_L, BEAM_H);
+  const g = m.g;
+  for (let i = 0; i < 7; i++) {
+    const half = 0.12 + i * 0.05;
+    const gr = g.createLinearGradient(0, 0, BEAM_L, 0);
+    gr.addColorStop(0, "rgba(255,246,214,.2)");
+    gr.addColorStop(0.55, "rgba(255,240,200,.07)");
+    gr.addColorStop(1, "rgba(255,236,190,0)");
+    g.fillStyle = gr;
+    g.beginPath();
+    g.moveTo(0, BEAM_H / 2);
+    g.lineTo(BEAM_L, BEAM_H / 2 - Math.tan(half) * BEAM_L);
+    g.lineTo(BEAM_L, BEAM_H / 2 + Math.tan(half) * BEAM_L);
+    g.closePath();
+    g.fill();
+  }
+  return m.c;
+}
 
 export class Renderer {
   bg = makeBg();
@@ -30,6 +54,9 @@ export class Renderer {
   quality = 2;
   vis: Enemy[] = [];
   others: Other[] = [];
+  beam = makeBeam();
+  // 진짜 빛 계산(빛의 한 판)을 쓰는 중이면 true: 자동차 불빛은 거기서 만들어서 여기서는 그리지 않아요.
+  lit = false;
 
   constructor(hero: Hero) {
     this.hero = hero;
@@ -78,8 +105,9 @@ export class Renderer {
     for (const e of w.enemies) if (!e.dead && e.x > x0 && e.x < x1 && e.y > y0 && e.y < y1) vis.push(e);
     vis.sort((a, b) => a.y - b.y);
 
+    const drv = !!w.car?.occ;
     g.globalCompositeOperation = "lighter";
-    drawGlow(g, C.violet, h.x, h.y + 30, 320, 0.2);
+    if (!drv) drawGlow(g, C.violet, h.x, h.y + 30, 320, 0.2);
     for (const d of w.decals) drawGlow(g, d.rgb, d.x, d.y, d.r * 1.1, (d.life / d.max) * 0.28);
     g.globalCompositeOperation = "source-over";
     for (const d of w.decals) {
@@ -90,6 +118,7 @@ export class Renderer {
     }
 
     this.drawZones(g, w, t);
+    this.drawSkids(g, w, x0, x1, y0, y1);
 
     for (const s of w.strikes) {
       if (s.t < 0) continue;
@@ -172,9 +201,12 @@ export class Renderer {
       g.moveTo(e.x + rx, e.y + e.r * 0.85);
       g.ellipse(e.x, e.y + e.r * 0.85, rx, e.r * 0.34, 0, 0, TAU);
     }
-    g.moveTo(h.x + 24, h.y + 52);
-    g.ellipse(h.x, h.y + 52, 24, 8, 0, 0, TAU);
+    if (!drv) {
+      g.moveTo(h.x + 24, h.y + 52);
+      g.ellipse(h.x, h.y + 52, 24, 8, 0, 0, TAU);
+    }
     g.fill();
+    this.drawCarShadow(g, w);
 
     g.globalCompositeOperation = "lighter";
     const glowAll = q >= 2 ? vis.length < 170 : q === 1 ? vis.length < 90 : false;
@@ -185,17 +217,19 @@ export class Renderer {
       drawGlow(g, d.rgb, e.x, e.y, d.size * (e.boss ? 0.9 : 0.62), e.boss ? 0.4 : 0.26);
     }
     const ca = t * 0.5;
-    g.save();
-    g.translate(h.x, h.y + 50);
-    g.scale(1, 0.4);
-    g.rotate(ca);
-    g.globalAlpha = 0.85;
-    g.drawImage(this.circle, -88, -88, 176, 176);
-    g.rotate(-ca * 2.2);
-    g.globalAlpha = 0.5;
-    g.drawImage(this.circle, -58, -58, 116, 116);
-    g.restore();
-    drawGlow(g, C.violet, h.x, h.y + 20, 100, 0.3);
+    if (!drv) {
+      g.save();
+      g.translate(h.x, h.y + 50);
+      g.scale(1, 0.4);
+      g.rotate(ca);
+      g.globalAlpha = 0.85;
+      g.drawImage(this.circle, -88, -88, 176, 176);
+      g.rotate(-ca * 2.2);
+      g.globalAlpha = 0.5;
+      g.drawImage(this.circle, -58, -58, 116, 116);
+      g.restore();
+      drawGlow(g, C.violet, h.x, h.y + 20, 100, 0.3);
+    }
     for (const gh of w.ghosts) this.drawHeroSprite(g, gh.x, gh.y + 50, gh.face, (gh.life / 0.32) * 0.5);
     g.globalAlpha = 1;
     g.globalCompositeOperation = "source-over";
@@ -218,14 +252,25 @@ export class Renderer {
       const s = this.decor[o.kind];
       g.drawImage(s, o.x - s.width / 2, o.y - s.height + 10);
     };
+    // 자동차는 바닥에 납작한 그림이라 몬스터·나무와 같이 y 순서로 세워요.
+    let carLeft = !!w.car;
+    const carY = w.car ? w.car.y : 0;
+    const putCar = (y: number) => {
+      if (!carLeft || carY > y) return;
+      carLeft = false;
+      this.drawCar(g, w, x0, x1, y0, y1);
+    };
     for (const e of vis) {
-      while (oi < others.length && others[oi].y <= e.y + e.r * 0.6) drawOther(others[oi++]);
+      while (oi < others.length && others[oi].y <= e.y + e.r * 0.6) { putCar(others[oi].y); drawOther(others[oi++]); }
+      putCar(e.y + e.r * 0.6);
       this.drawEnemy(g, e);
     }
-    while (oi < others.length) drawOther(others[oi++]);
+    while (oi < others.length) { putCar(others[oi].y); drawOther(others[oi++]); }
+    putCar(Infinity);
     this.drawPlayer(g, w, t);
     if (w.allies.length) this.drawAllies(g, w, t);
     if (w.dstrikes.length) this.drawDuelStrikes(g, w);
+    if (!this.lit) this.drawCarLight(g, w);
 
     g.globalCompositeOperation = "lighter";
     this.drawBlades(g, w, t);
@@ -400,6 +445,102 @@ export class Renderer {
     }
   }
 
+  // 타이어 자국이에요. 오래될수록 흐려져요.
+  drawSkids(g: CanvasRenderingContext2D, w: World, x0: number, x1: number, y0: number, y1: number) {
+    const c = w.car;
+    if (!c || !c.skids.length) return;
+    g.lineCap = "round";
+    g.lineWidth = 6.5;
+    const ink = [0.26, 0.46, 0.66];
+    for (let b = 0; b < 3; b++) {
+      g.beginPath();
+      let any = false;
+      for (const s of c.skids) {
+        const f = Math.min(1, s.life / 5) * s.a;
+        if ((f > 0.66 ? 2 : f > 0.33 ? 1 : 0) !== b) continue;
+        if ((s.x0 < x0 && s.x1 < x0) || (s.x0 > x1 && s.x1 > x1) || (s.y0 < y0 && s.y1 < y0) || (s.y0 > y1 && s.y1 > y1)) continue;
+        g.moveTo(s.x0, s.y0);
+        g.lineTo(s.x1, s.y1);
+        any = true;
+      }
+      if (!any) continue;
+      g.strokeStyle = `rgba(4,2,12,${ink[b]})`;
+      g.stroke();
+    }
+    g.lineCap = "butt";
+  }
+
+  drawCarShadow(g: CanvasRenderingContext2D, w: World) {
+    const c = w.car;
+    if (!c || c.born < 0.2) return;
+    g.save();
+    g.translate(c.x + 6, c.y + 10);
+    g.rotate(c.ang);
+    g.fillStyle = `rgba(2,0,12,${0.38 * c.born})`;
+    g.beginPath();
+    g.roundRect(-70 * CAR_S, -37 * CAR_S, 140 * CAR_S, 74 * CAR_S, 26);
+    g.fill();
+    g.restore();
+  }
+
+  drawCar(g: CanvasRenderingContext2D, w: World, x0: number, x1: number, y0: number, y1: number) {
+    const c = w.car;
+    const a = carArt();
+    if (!c || !a) return;
+    if (c.x < x0 - 120 || c.x > x1 + 120 || c.y < y0 - 120 || c.y > y1 + 120) return;
+    const k = CAR_S * (1 + (1 - c.born) * 0.5);
+    const dw = CAR_W * k, dh = CAR_H * k, oy = -CAR_CY * k;
+    g.save();
+    g.translate(c.x, c.y);
+    g.rotate(c.ang - Math.PI / 2);
+    g.globalAlpha = c.born;
+    g.drawImage(a.img, -dw / 2, oy, dw, dh);
+    if (this.lit) {
+      // 하얀 차에 빛이 겹치면 하얗게 날아가니, 빛 계산 쪽에서는 조금 어둡게 깔아 둬요.
+      g.globalAlpha = 0.5 * c.born;
+      g.drawImage(a.dark, -dw / 2, oy, dw, dh);
+      g.globalAlpha = c.born;
+    }
+    if (c.wreck) {
+      g.globalAlpha = 0.74;
+      g.drawImage(a.dark, -dw / 2, oy, dw, dh);
+    } else {
+      const soot = Math.max(0, 0.62 - c.hp / c.maxHp) * 0.7;
+      if (soot > 0.01) {
+        g.globalAlpha = soot;
+        g.drawImage(a.dark, -dw / 2, oy, dw, dh);
+      }
+      if (c.flash > 0) {
+        g.globalAlpha = Math.min(1, c.flash) * 0.75;
+        g.drawImage(a.sil, -dw / 2, oy, dw, dh);
+      }
+    }
+    g.restore();
+  }
+
+  // 전조등 빛줄기와 브레이크등이에요. 진짜 빛 계산을 못 쓰는 화면에서만 그려요.
+  drawCarLight(g: CanvasRenderingContext2D, w: World) {
+    const c = w.car;
+    if (!c || c.wreck || !c.lamps || c.born < 0.5) return;
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    for (const [f, s] of LAMPS) {
+      const p = carPt(c, f, s);
+      g.save();
+      g.translate(p.x, p.y);
+      g.rotate(c.ang);
+      g.globalAlpha = 0.9;
+      g.drawImage(this.beam, 0, -BEAM_H * 0.9 / 2, BEAM_L * 1.5, BEAM_H * 0.9);
+      g.restore();
+      drawGlow(g, "255,244,205", p.x, p.y, 54, 0.8);
+    }
+    for (const [f, s] of TAILS) {
+      const p = carPt(c, f, s);
+      drawGlow(g, C.red, p.x, p.y, 46 + 46 * c.brake, 0.45 + 0.5 * c.brake);
+    }
+    g.restore();
+  }
+
   drawZones(g: CanvasRenderingContext2D, w: World, t: number) {
     for (const z of w.zones) {
       const fire = z.kind === "fire";
@@ -539,6 +680,7 @@ export class Renderer {
   drawPlayer(g: CanvasRenderingContext2D, w: World, t: number) {
     const h = w.hero;
     if (w.state === "dead" && w.endT > 0.1) return;
+    if (w.car?.occ) return;
     const mine = w.mp ? ALLY_RGB[w.meSlot % ALLY_RGB.length] : "";
     if (mine) {
       g.globalCompositeOperation = "lighter";

@@ -14,6 +14,8 @@ export interface Light {
   ign: number;
   shadow: boolean;
   haze: number;
+  // 한 방향으로만 비추는 빛(전조등)이에요: 방향 x·y, 절반 각도의 cos, 가장자리 부드러움
+  cone?: [number, number, number, number];
 }
 
 export const PAD = 128;
@@ -114,6 +116,7 @@ uniform vec2 uSize;
 uniform vec4 uL;
 uniform vec4 uC;
 uniform vec4 uO;
+uniform vec4 uD;
 uniform int uSteps;
 void main() {
   vec2 p = gl_FragCoord.xy;
@@ -121,6 +124,12 @@ void main() {
   float dist = length(dv);
   float R = uL.w;
   if (dist >= R) discard;
+  float spot = 1.0;
+  if (uD.z > -1.5) {
+    vec2 fd = dist > 0.5 ? -dv / dist : uD.xy;
+    spot = smoothstep(uD.z, uD.z + uD.w, dot(fd, uD.xy));
+    if (spot <= 0.0) discard;
+  }
   vec2 uv = p / uSize;
   float x = dist / R;
   float att = 1.0 - x * x;
@@ -148,11 +157,11 @@ void main() {
       t += max(abs(s) * 0.85, 1.0);
     }
   }
-  float lumi = (ndl + uO.y * att) * att;
+  float lumi = (ndl + uO.y * att) * att * spot;
   float spec = 0.0;
   if (nt.a > 0.02) {
     vec3 hv = normalize(Ld + vec3(0.0, 0.0, 1.0));
-    spec = pow(max(dot(N, hv), 0.0), 24.0) * att * vis * nt.a;
+    spec = pow(max(dot(N, hv), 0.0), 24.0) * att * vis * nt.a * spot;
   }
   o = vec4(uC.rgb * lumi * vis, spec * dot(uC.rgb, vec3(0.3333)));
 }`;
@@ -191,7 +200,7 @@ void main() {
 }`;
 
 interface Prog { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }
-const UNIFORMS = ["uRect", "uSize", "uOcc", "uTex", "uStep", "uSdf", "uAlb", "uMap", "uNorm", "uL", "uC", "uO", "uSteps", "uLight", "uAmb", "uView"];
+const UNIFORMS = ["uRect", "uSize", "uOcc", "uTex", "uStep", "uSdf", "uAlb", "uMap", "uNorm", "uL", "uC", "uO", "uD", "uSteps", "uLight", "uAmb", "uView"];
 
 export class LightGL {
   readonly canvas = document.createElement("canvas");
@@ -366,6 +375,8 @@ export class LightGL {
       gl.uniform4f(pl.u.uL, x, y, l.z * s, R);
       gl.uniform4f(pl.u.uC, l.c[0], l.c[1], l.c[2], Math.max(0.5, l.size * s));
       gl.uniform4f(pl.u.uO, l.ign * s, l.haze, 0, l.shadow ? 1 : 0);
+      if (l.cone) gl.uniform4f(pl.u.uD, l.cone[0], -l.cone[1], l.cone[2], l.cone[3]);
+      else gl.uniform4f(pl.u.uD, 0, 0, -2, 0);
       quad();
     }
     gl.disable(gl.BLEND);
