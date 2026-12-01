@@ -33,6 +33,9 @@ const CHORDS = [
   { bass: 31, tones: [55, 59, 62] },
 ];
 
+// 잔향 장치는 소리 객체 안에 두지 않고 여기 둬요(점검 도구가 객체의 모양까지 비교해서, 필드를 늘리면 모든 화면이 달라진 것으로 보여요).
+const halls = new WeakMap<AudioContext, ConvolverNode>();
+
 export class Sound {
   ctx: AudioContext | null = null;
   sfx!: GainNode;
@@ -113,12 +116,139 @@ export class Sound {
     s.stop(t + dur + 0.05);
   }
 
+  // 넓은 홀처럼 울리게 하는 잔향이에요. 처음 쓸 때 한 번만 만들고, 소리가 사라질수록 어두워져요.
+  private hall() {
+    const ctx = this.ctx!;
+    const have = halls.get(ctx);
+    if (have) return have;
+    const n = Math.floor(ctx.sampleRate * 1.9);
+    const ir = ctx.createBuffer(2, n, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      let lp = 0;
+      for (let i = 0; i < n; i++) {
+        const k = i / n;
+        lp += (Math.random() * 2 - 1 - lp) * (0.55 - 0.45 * k);
+        d[i] = lp * Math.pow(1 - k, 3);
+      }
+    }
+    const cv = ctx.createConvolver();
+    cv.buffer = ir;
+    cv.connect(this.sfx);
+    halls.set(ctx, cv);
+    return cv;
+  }
+
+  // 시동음(약 3초): 열쇠를 돌리고 시동 모터가 돌다가(0.54초), 걸리는 순간 낮은 울림이 가슴을 치고 엔진이 치솟았다 가라앉아요.
+  // 그 위로 넓은 화음이 부풀고 맑은 종소리가 번지며 홀처럼 울려요. 걸리는 순간은 ignTick 이 화면을 울리는 때와 같아요.
+  private ignite() {
+    const ctx = this.ctx!;
+    const T = ctx.currentTime + 0.54;
+    const bus = ctx.createGain();
+    bus.gain.value = 0.55;
+    const send = ctx.createGain();
+    send.gain.value = 0.38;
+    bus.connect(this.sfx);
+    bus.connect(send).connect(this.hall());
+    // 걸리는 순간(T)부터 (시간, 비율) 점을 따라 세기가 변하는 마디예요.
+    const env = (vol: number, pts: [number, number][]) => {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, T);
+      for (const [dt, k] of pts) g.gain.exponentialRampToValueAtTime(Math.max(0.0001, vol * k), T + dt);
+      return g;
+    };
+    // 높이가 (시간, 배수) 점을 따라 움직이는 소리 하나예요.
+    const voice = (type: OscillatorType, f: number, path: [number, number][], cents: number, to: AudioNode) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.detune.value = cents;
+      o.frequency.setValueAtTime(f * path[0][1], T);
+      for (const [dt, k] of path.slice(1)) o.frequency.exponentialRampToValueAtTime(f * k, T + dt);
+      o.connect(to);
+      o.start(T);
+      o.stop(T + 2.7);
+    };
+    const filter = (type: BiquadFilterType, q: number, pts: [number, number][]) => {
+      const fl = ctx.createBiquadFilter();
+      fl.type = type;
+      fl.Q.value = q;
+      fl.frequency.setValueAtTime(pts[0][1], T);
+      for (const [dt, hz] of pts.slice(1)) fl.frequency.exponentialRampToValueAtTime(hz, T + dt);
+      return fl;
+    };
+
+    // 시동 모터: 열쇠 딸깍, 다섯 번 덜덜덜
+    this.noise(0.03, 0.2, 1800, 700, "bandpass");
+    for (let i = 0; i < 5; i++) this.tone(58 + i * 3 + (i % 2) * 6, 0.1, "sawtooth", 0.17, 44, 0.02 + i * 0.105);
+    this.noise(0.54, 0.07, 900, 400, "bandpass");
+
+    // 걸리는 순간: 가슴을 치는 울림과 터지는 소리
+    this.tone(84, 1.2, "sine", 0.6, 38, 0.54, bus);
+    this.tone(130, 0.45, "sine", 0.4, 52, 0.54, bus);
+    this.noise(0.16, 0.9, 3000, 400, "bandpass", 0.54, bus);
+    this.noise(0.5, 0.6, 1400, 120, "lowpass", 0.54, bus);
+
+    // 엔진: 회전이 치솟았다가(0.5초) 가라앉아요. 필터로 열고 닫고, 일그러뜨려 굵게 만들고, 점화 맥박을 줘요.
+    const grit = ctx.createWaveShaper();
+    const curve = new Float32Array(512);
+    for (let i = 0; i < 512; i++) curve[i] = Math.tanh(2.4 * (i / 255.5 - 1));
+    grit.curve = curve;
+    const am = ctx.createGain();
+    am.gain.value = 0.7;
+    const pulse = ctx.createOscillator();
+    pulse.frequency.setValueAtTime(26, T);
+    pulse.frequency.exponentialRampToValueAtTime(11, T + 2);
+    const pulseG = ctx.createGain();
+    pulseG.gain.value = 0.26;
+    pulse.connect(pulseG).connect(am.gain);
+    pulse.start(T);
+    pulse.stop(T + 2.7);
+    const body = ctx.createGain();
+    body.gain.value = 0.3;
+    const open = filter("lowpass", 3.5, [[0, 380], [0.12, 1500], [0.5, 2300], [2, 500]]);
+    const swell = env(0.9, [[0.05, 1], [0.55, 1], [1.3, 0.35], [2.3, 0.0001]]);
+    body.connect(open).connect(grit).connect(filter("lowpass", 0.7, [[0, 3000]])).connect(am).connect(swell).connect(bus);
+    // 엔진 높이: 42Hz 에서 걸리고 → 110Hz(화음의 A)까지 치솟았다가 → 55Hz 로 가라앉아요.
+    const rev: [number, number][] = [[0, 1], [0.1, 1.9], [0.55, 2.62], [1.9, 1.31]];
+    for (const c of [-13, -4, 5, 14]) voice("sawtooth", 42, rev, c, body);
+
+    // 배기구에서 뿜는 바람
+    const air = ctx.createBufferSource();
+    air.buffer = this.noiseBuf;
+    air.loop = true;
+    air.connect(filter("bandpass", 1.1, [[0, 180], [0.55, 2600], [1.5, 800]])).connect(env(0.3, [[0.1, 1], [0.55, 0.9], [1.5, 0.0001]])).connect(bus);
+    air.start(T, Math.random() * 0.5);
+    air.stop(T + 1.6);
+
+    // 화음: A 음 위에 열린 5도를 쌓은 넓은 소리가 부풀었다가 사라져요(달릴 때 나오는 곡과 같은 가단조 으뜸음이에요).
+    const horn = filter("lowpass", 1.2, [[0, 500], [0.35, 2600], [1.9, 700]]);
+    horn.connect(env(0.22, [[0.14, 1], [0.6, 0.9], [1.2, 0.4], [2, 0.0001]])).connect(bus);
+    [110, 164.8, 220, 329.6, 440].forEach((f, i) => {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = i % 2 ? 0.4 : -0.4;
+      pan.connect(horn);
+      const g = ctx.createGain();
+      g.gain.value = 0.16;
+      g.connect(pan);
+      voice("sawtooth", f, [[0, 0.94], [0.1, 1]], i % 2 ? 7 : -7, g);
+    });
+
+    // 맑은 종소리가 번져요
+    [1318.5, 1760, 2637, 3520].forEach((f, i) => this.tone(f, 1.5 - 0.15 * i, "sine", [0.07, 0.06, 0.04, 0.03][i], 0, 0.56 + 0.05 * i, bus));
+
+    // 회전이 가라앉으며 터지는 소리
+    [0.95, 1.12, 1.36].forEach((d, i) => {
+      this.noise(0.08, 0.26, 1400, 200, "bandpass", 0.54 + d, bus);
+      this.tone(155 - 8 * i, 0.08, "square", 0.1, 60, 0.54 + d, bus);
+    });
+  }
+
   play(name: string, pitch = 1) {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     const now = ctx.currentTime;
-    const gap: Record<string, number> = { hit: 0.045, kill: 0.04, shot: 0.05, gem: 0.03, blade: 0.08, zap: 0.08, thump: 0.05, clank: 0.1, launch: 0.06, splat: 0.04, strike: 0.05, pop: 0.05, tap: 0.035 };
-    if (gap[name] && now - (this.last[name] || 0) < gap[name]) return;
+    const gap: Record<string, number> = { hit: 0.045, kill: 0.04, shot: 0.05, gem: 0.03, blade: 0.08, zap: 0.08, thump: 0.05, clank: 0.1, launch: 0.06, splat: 0.04, strike: 0.05, pop: 0.05, tap: 0.035, ignite: 1.5 };
+    if (gap[name] && now - (this.last[name] ?? -9) < gap[name]) return;
     this.last[name] = now;
     switch (name) {
       case "shot": this.tone(900 * pitch, 0.12, "triangle", 0.12, 260); break;
@@ -143,14 +273,7 @@ export class Sound {
       case "break": this.noise(0.38, 0.32, 3600, 300, "bandpass"); this.tone(240, 0.32, "sawtooth", 0.16, 60); this.tone(1700, 0.1, "square", 0.05, 420, 0.02); break;
       case "bell": this.tone(1318, 0.9, "sine", 0.12); this.tone(1976, 0.9, "sine", 0.06); this.tone(1568, 1, "sine", 0.08, 0, 0.18); break;
       case "door": this.tone(170, 0.14, "square", 0.1, 80); this.noise(0.07, 0.22, 2200, 500, "bandpass"); this.tone(1100, 0.035, "square", 0.05, 0, 0.11); break;
-      case "ignite":
-        for (let i = 0; i < 5; i++) this.tone(58 + i * 3 + (i % 2) * 6, 0.1, "sawtooth", 0.12, 44, i * 0.105);
-        this.noise(0.54, 0.05, 900, 400, "bandpass");
-        this.tone(50, 0.7, "sawtooth", 0.2, 110, 0.54);
-        this.tone(100, 0.4, "square", 0.06, 220, 0.54);
-        this.noise(0.5, 0.2, 700, 200, "lowpass", 0.54);
-        this.noise(0.1, 0.3, 2500, 500, "bandpass", 0.54);
-        break;
+      case "ignite": this.ignite(); break;
       case "boost":
         this.noise(0.7, 0.34, 500, 6500, "bandpass");
         this.tone(120 * (1 + 0.15 * pitch), 0.55, "sawtooth", 0.2, 520 + 160 * pitch);

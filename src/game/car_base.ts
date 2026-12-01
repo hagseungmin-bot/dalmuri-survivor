@@ -29,11 +29,12 @@ export const ARTS: ArtDef[] = [
   { id: "jump", name: "점프 슬램", keys: "Space", tip: "달리다 뛰어올라 착지 충격파", lv: [0.3, 0.75, 1.3], stop: false },
   { id: "beam", name: "하이빔", keys: "마우스 오른쪽", tip: "전조등을 모아 눈부신 빛줄기를 쏴요", lv: [0.45, 0.95, 1.6], stop: false },
 ];
-// 마우스 왼쪽 연타: 누를 때마다 조금씩 빨라지고, 모이면 최고 속도가 TAP_TOP 만큼 올라가요. 기술을 쓰는 중에도 늘 켜져 있어요.
+// 마우스 왼쪽 연타: 누를 때마다 앞으로 확 밀리고(TAP_PUSH), 모이면 최고 속도가 TAP_TOP 만큼 올라가요. 기술을 쓰는 중에도 늘 켜져 있어요.
 // 연타 속도가 빠를수록 많이 쌓여요(초당 5번쯤이면 가득). 멈추면 TAP_DECAY 만큼씩 식어요.
-export const TAP_TOP = 0.28;
+// 가득 차면 W 만 누를 때(약 212km/h)보다 1.5배(약 318km/h)까지 올라가요.
+export const TAP_TOP = 0.5;
 export const TAP_ADD = 0.12;
-export const TAP_PUSH = 30;
+export const TAP_PUSH = 80;
 export const TAP_DECAY = 0.6;
 export const artDef = (id: ArtId) => ARTS.find((a) => a.id === id)!;
 export const MAX_REV = 260;

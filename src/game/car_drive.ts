@@ -36,7 +36,7 @@ export function ignTick(w: World, c: Car, dt: number) {
   }
 }
 
-// 마우스 왼쪽을 누를 때마다 차가 조금씩 앞으로 밀려요. 많이 누를수록 최고 속도(topSpeed)가 같이 올라가요.
+// 마우스 왼쪽을 누를 때마다 차가 앞으로 확 밀려요. 많이 누를수록 최고 속도(topSpeed)가 같이 올라가요.
 // 기술을 모으는 중이든 로켓·점프 중이든 늘 켜져 있고, 멈추면 천천히 식어요.
 export function tapTick(w: World, c: Car, dt: number) {
   const inp = w.input;
@@ -52,7 +52,7 @@ export function tapTick(w: World, c: Car, dt: number) {
   c.rush = Math.min(1, c.rush + TAP_ADD * n);
   const cs = Math.cos(c.ang), sn = Math.sin(c.ang);
   if (c.rocket > 0) {
-    c.rocketV = Math.min(ROCKET_CAP, c.rocketV + 26 * n);
+    c.rocketV = Math.min(ROCKET_CAP, c.rocketV + 45 * n);
     c.over = Math.max(c.over, c.rocketV);
   } else if (c.lock < 0.5) {
     const vf = c.vx * cs + c.vy * sn;
@@ -70,6 +70,7 @@ export function tapTick(w: World, c: Car, dt: number) {
   w.snd.play("tap", c.rush);
   w.rumble(0.1 + 0.15 * c.rush, 40);
   f.trauma = Math.max(f.trauma, 0.05 + 0.1 * c.rush);
+  w.kickCam(-cs * (14 + 6 * lv), -sn * (14 + 6 * lv), 0.005);
   if (c.rush >= 1 && !c.rushFull) {
     c.rushFull = true;
     f.ring(c.x, c.y, 20, 170, 0.3, BOOST_RGB[2], 5);
