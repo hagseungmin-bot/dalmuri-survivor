@@ -85,3 +85,15 @@ export const fmtTime = (s: number) => {
   const r = Math.floor(s % 60);
   return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 };
+
+// 큰 클래스를 여러 파일에 나눠 쓰는 도구예요. 파일마다 `this` 를 받는 함수만 모아 두고, 클래스의 메서드로 붙여요.
+// 클래스 메서드처럼 for-in 에는 안 보이고, 이름이 겹치면 바로 알려 줘요.
+export function mixin(cls: { prototype: object }, ...parts: object[]) {
+  for (const part of parts) {
+    for (const [name, fn] of Object.entries(part)) {
+      if (typeof fn !== "function") throw new Error(`메서드가 아니에요: ${name}`);
+      if (Object.prototype.hasOwnProperty.call(cls.prototype, name)) throw new Error(`겹치는 메서드: ${name}`);
+      Object.defineProperty(cls.prototype, name, { value: fn, writable: true, configurable: true, enumerable: false });
+    }
+  }
+}

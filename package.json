@@ -7,7 +7,9 @@
     "build": "tsc -b && vite build",
     "db:init": "node scripts/db-init.mjs",
     "check": "node ../_tools/check.mjs .",
-    "build:offline": "node scripts/build-offline.mjs"
+    "build:offline": "node scripts/build-offline.mjs",
+    "verify": "node scripts/verify.mjs",
+    "verify:record": "node scripts/verify.mjs --record"
   },
   "dependencies": {
     "hono": "^4.10.2",

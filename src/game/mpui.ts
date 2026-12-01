@@ -208,7 +208,7 @@ export function drawDuelHud(G: Game, g: G, t: number) {
     g.restore();
     outlined(g, `라운드 ${d.rd}`, W / 2, 218, 34, "#ffe27a");
     if (d.rd === 1) {
-      txt(g, "좌클릭 베기  ·  우클릭 패링  ·  Space 대시", W / 2, H - 112, 20, "#e8d8ff", "center", 800);
+      txt(g, "좌클릭 베기  ·  우클릭 패링  ·  Shift 대시", W / 2, H - 112, 20, "#e8d8ff", "center", 800);
       txt(g, "칼이 닿기 직전에 우클릭하면 막고, 상대가 잠깐 굳어요", W / 2, H - 82, 16, "#b9b0ff", "center", 700);
     }
   } else if (d.ph === "fight") {
@@ -249,7 +249,7 @@ export function drawDuelHud(G: Game, g: G, t: number) {
       g.fillRect(cx - 70, H - 46, 140 * clamp(k, 0, 1), 10);
       txt(g, label, cx, H - 58, 13, k >= 1 ? "#d8f4ff" : "#8a9ac8", "center", 800);
     };
-    chip("대시  Space", W / 2 - 90, 1 - Math.max(0, h.dashCd) / 1.4);
+    chip("대시  Shift", W / 2 - 90, 1 - Math.max(0, h.dashCd) / 1.4);
     chip("패링  우클릭", W / 2 + 90, 1 - Math.max(0, h.parryCd) / PARRY_CD);
   }
   if (w.banner.t > 0) {

@@ -78,7 +78,7 @@ export interface Save {
   mshield?: boolean;
 }
 
-// 설정에서 캐시로 한 번 사 두면, 설정(또는 단축키)에서 켜고 끌 수 있는 편의 기능이에요.
+// 설정에서 캐시로 한 번 사 두면, 설정에서 켜고 끌 수 있는 편의 기능이에요.
 export const FAST_MUL = 3;
 export type GadgetId = "fast" | "calm";
 export interface Gadget { id: GadgetId; name: string; price: number; desc: string }

@@ -33,7 +33,7 @@ export function bankChip(g: G, x: number, y: number, bank: number) {
   txt(g, bank.toLocaleString("ko-KR"), x - 14, y + 1, 24, "#ffe27a", "right", 900);
 }
 
-function wrap(g: G, s: string, maxW: number, size: number, weight = 500) {
+export function wrap(g: G, s: string, maxW: number, size: number, weight = 500) {
   g.font = `${weight} ${size}px ${FONT}`;
   const lines: string[] = [];
   let cur = "";
@@ -202,7 +202,7 @@ export const flipAt = (i: number) => 0.5 + i * 0.17;
 
 const GREET: Record<VendorKind, string> = {
   witch: "달빛이 스민 힘이에요. 사 두면 매 판 함께하고, 같은 걸 또 사면 더 강해져요.",
-  smith: "튼튼한 칼을 가져왔어요. 사 두면 가방(I)에서 골라 들 수 있어요.",
+  smith: "튼튼한 칼을 가져왔어요. 사 두면 가방(B)에서 골라 들 수 있어요.",
 };
 
 const DISC_RGB: Record<number, string> = { 0.1: "200,190,240", 0.2: C.cyan, 0.3: C.green, 0.4: C.gold, 0.5: C.pink };
@@ -834,5 +834,5 @@ export function drawInventory(G: Game, g: G, t: number) {
   else powerTab(G, g);
 
   if (G.shopMsg.t > 0) txt(g, G.shopMsg.text, W / 2, 706, 17, G.shopMsg.ok ? "#9fffc4" : "#ffb0b8", "center", 800);
-  else txt(g, "Esc 또는 I 로 돌아가요", W / 2, 706, 14, "#9a92d8", "center", 600);
+  else txt(g, "Esc 또는 B 로 돌아가요", W / 2, 706, 14, "#9a92d8", "center", 600);
 }

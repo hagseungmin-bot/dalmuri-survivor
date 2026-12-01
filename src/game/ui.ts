@@ -287,7 +287,7 @@ export function drawHud(G: Game, g: G, overlay = false) {
     g.fillStyle = off ? "#5a3a58" : ready ? "#7ae8ff" : "#4a7ab0";
     g.fillRect(x, H - 31, 92 * (off ? 1 : Math.max(0, Math.min(1, frac))), 4);
   };
-  chip("대시 Space", 126, dc);
+  chip("대시 Shift", 126, dc);
   chip(w.sword.name.length > 5 ? w.sword.name : `${w.sword.name} 클릭`, 232, 1 - Math.max(0, h.slashCd) / w.sword.cd);
   const sh = effShield(w.bag);
   const broken = shieldBroken(w.bag);
@@ -411,28 +411,28 @@ function fieldMarks(G: Game, g: G) {
   w.shrooms.forEach((s, i) => {
     if (i === w.near && w.target === "shroom") {
       const [sx, sy] = at(s.x, s.y);
-      outlined(g, "E  채집", sx, sy - 96, 22, "#ffd0f5");
+      outlined(g, "F  채집", sx, sy - 96, 22, "#ffd0f5");
     } else edgeArrow(G, g, s.x, s.y, "255,150,235");
   });
   w.nodes.forEach((n, i) => {
     const m = MATS[n.id];
     if (i === w.nearNode && w.target === "node") {
       const [sx, sy] = at(n.x, n.y);
-      outlined(g, `E 꾹 누르기  ·  ${m.name}`, sx, sy - 84, 21, `rgb(${m.rgb})`);
+      outlined(g, `F 꾹 누르기  ·  ${m.name}`, sx, sy - 84, 21, `rgb(${m.rgb})`);
     } else edgeArrow(G, g, n.x, n.y, m.rgb, 0.8);
   });
   const car = w.car;
   if (car && !car.wreck && !car.occ) {
     if (w.target === "car") {
       const [sx, sy] = at(car.x, car.y);
-      outlined(g, "E  자동차 타기", sx, sy - 118, 24, "#bfeaff");
+      outlined(g, "F  자동차 타기", sx, sy - 118, 24, "#bfeaff");
     } else edgeArrow(G, g, car.x, car.y, "140,220,255", 1.1, "자동차");
   }
   const v = w.vendor;
   if (v) {
     if (w.target === "vendor") {
       const [sx, sy] = at(v.x, v.y);
-      outlined(g, "E  야시장 열기", sx, sy - 206, 24, "#ffe27a");
+      outlined(g, "F  야시장 열기", sx, sy - 206, 24, "#ffe27a");
     } else edgeArrow(G, g, v.x, v.y, C.gold, 1.3, "야시장");
   }
 }
@@ -561,7 +561,7 @@ export function drawPause(G: Game, g: G) {
   txt(g, G.pauseSaved ? "지금까지의 진행을 저장했어요" : "", W / 2, 202, 16, "#9fe8ff", "center", 700);
   const x = W / 2 - 160;
   btn(G, g, x, 228, 320, 64, "계속하기", () => G.resume(), true, 26);
-  btn(G, g, x, 306, 320, 54, "가방 (I)", () => G.openInv("pause"), false, 21);
+  btn(G, g, x, 306, 320, 54, "가방 (B)", () => G.openInv("pause"), false, 21);
   const armed = G.isArmed("restart");
   btn(G, g, x, 374, 320, 54, armed ? (lit ? "한 번 더 누르면 처음부터" : "한 번 더 누르면 1층부터") : "다시 시작", () => G.restart(), false, armed ? 20 : 21, { danger: armed });
   btn(G, g, x, 442, 320, 54, "설정", () => G.openSettings("pause"), false, 21);

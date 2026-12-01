@@ -117,7 +117,7 @@ export class Sound {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     const now = ctx.currentTime;
-    const gap: Record<string, number> = { hit: 0.045, kill: 0.04, shot: 0.05, gem: 0.03, blade: 0.08, zap: 0.08, thump: 0.05, clank: 0.1, launch: 0.06, splat: 0.04, strike: 0.05, pop: 0.05 };
+    const gap: Record<string, number> = { hit: 0.045, kill: 0.04, shot: 0.05, gem: 0.03, blade: 0.08, zap: 0.08, thump: 0.05, clank: 0.1, launch: 0.06, splat: 0.04, strike: 0.05, pop: 0.05, tap: 0.035 };
     if (gap[name] && now - (this.last[name] || 0) < gap[name]) return;
     this.last[name] = now;
     switch (name) {
@@ -156,6 +156,10 @@ export class Sound {
         this.tone(120 * (1 + 0.15 * pitch), 0.55, "sawtooth", 0.2, 520 + 160 * pitch);
         this.tone(70, 0.4, "sine", 0.5, 38);
         this.noise(0.12, 0.3, 3000, 900, "bandpass", 0.02);
+        break;
+      case "tap":
+        this.tone(130 + 140 * pitch, 0.08, "sawtooth", 0.09, 300 + 320 * pitch);
+        this.noise(0.07, 0.13, 1600, 5200, "bandpass");
         break;
       case "chargeLv": {
         const f = 520 * (1 + 0.35 * pitch);

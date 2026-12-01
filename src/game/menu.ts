@@ -1,6 +1,7 @@
 import type { Game } from "./index";
 import { FAST_MUL, GADGETS, swordById, type GadgetId } from "./shop";
 import { bankChip, coinIcon } from "./market";
+import { drawCarManual } from "./manual";
 import { GAME_VER } from "./net";
 import { TP, btn, drawHeroPortrait, outlined, panel, titleArt, txt } from "./ui";
 import { C, H, W, drawGlow, fmtTime } from "./util";
@@ -144,26 +145,27 @@ export function drawSettings(G: Game, g: G, t: number) {
     g.fillRect(0, 0, W, H);
   }
   const mx = G.mx, my = G.my;
-  if (G.codeOpen) { G.mx = -999; G.my = -999; }
+  if (G.codeOpen || G.manualOpen) { G.mx = -999; G.my = -999; }
   outlined(g, "설정", 60, 62, 46, "#fff", "left");
   btn(G, g, W - 220, 36, 160, 52, "닫기 (Esc)", () => G.closeSettings(), false, 20);
   const s = G.settings;
-  const step = 48;
-  const rows = 7 + (fromTitle ? 1 : 0);
-  const hintY = 206 + (rows - 1) * step + 46;
-  const ph = Math.max(hintY + 26 - 112, 500);
+  const lit = G.litRun && !fromTitle;
+  const rows = 8 + (fromTitle ? 1 : 0) + (lit ? 1 : 0);
+  const step = Math.floor(352 / (rows - 1));
+  const hintY = 198 + 352 + 36;
+  const ph = 500;
   panel(g, 60, 112, 640, ph, C.violet, 0.8);
   txt(g, "소리와 화면", 90, 148, 22, "#b9b0ff", "left", 800);
-  let y = 206;
+  let y = 198;
   const next = () => (y += step) - step;
   stepper(G, g, 90, next(), "음악", s.music, `${Math.round(s.music * 100)}%`, () => G.setVol("music", -0.1), () => G.setVol("music", 0.1));
   stepper(G, g, 90, next(), "효과음", s.sfx, `${Math.round(s.sfx * 100)}%`, () => G.setVol("sfx", -0.1), () => G.setVol("sfx", 0.1));
-  toggle(G, g, 90, next(), "소리", !G.snd.muted, G.snd.muted ? "꺼짐" : "켜짐", "M 으로도 끄고 켜요", () => G.toggleMute());
+  toggle(G, g, 90, next(), "소리", !G.snd.muted, G.snd.muted ? "꺼짐" : "켜짐", "음악과 효과음을 한꺼번에 껐다 켜요", () => G.toggleMute());
   stepper(G, g, 90, next(), "화질", (s.quality + 1) / 3, ["낮음", "보통", "높음"][s.quality], () => G.setQuality(-1), () => G.setQuality(1));
-  toggle(G, g, 90, next(), "패드 진동", s.rumble, s.rumble ? "켜짐" : "꺼짐", "V 로도 바꿔요", () => G.toggleRumble());
+  toggle(G, g, 90, next(), "패드 진동", s.rumble, s.rumble ? "켜짐" : "꺼짐", "게임패드가 맞을 때 떨려요", () => G.toggleRumble());
   const full = !!document.fullscreenElement;
   const noFull = G.fullMsg.t > 0;
-  toggle(G, g, 90, next(), "전체화면", full, full ? "켜짐" : "꺼짐", noFull ? G.fullMsg.text : "F 로도 바꿔요", () => G.toggleFull(), noFull);
+  toggle(G, g, 90, next(), "전체화면", full, full ? "켜짐" : "꺼짐", noFull ? G.fullMsg.text : "화면을 꽉 채워요", () => G.toggleFull(), noFull);
   const cy = next();
   txt(g, "코드 입력", 90, cy, 20, "#e8e2ff", "left", 800);
   btn(G, g, 220, cy - 20, 130, 40, "입력하기", () => G.openCode(), false, 18);
@@ -174,6 +176,19 @@ export function drawSettings(G: Game, g: G, t: number) {
     btn(G, g, 220, sy - 20, 130, 40, "다시 보기", () => G.replayStory(), false, 18);
     txt(g, "처음에 나온 오프닝을 다시 봐요", 370, sy + 1, 15, "#9a92d8", "left", 600);
   }
+  const my2 = next();
+  txt(g, "자동차", 90, my2, 20, "#e8e2ff", "left", 800);
+  btn(G, g, 220, my2 - 20, 130, 40, "설명서 보기", () => { G.manualOpen = true; }, false, 18);
+  txt(g, "빛의 한 판에서 타는 자동차 조작과 기술", 370, my2 + 1, 15, "#9a92d8", "left", 600);
+  if (lit) {
+    const ly = next();
+    const can = !!G.light?.ok;
+    txt(g, "빛 효과", 90, ly, 20, "#e8e2ff", "left", 800);
+    btn(G, g, 220, ly - 20, 130, 40, !can ? "못 써요" : G.litOn ? "켜짐" : "꺼짐", () => G.toggleLit(), can && G.litOn, 18, { disabled: !can });
+    const view = ["완성 화면", "빛만 보기", "그림자 지도", "표면 방향"][G.light?.view ?? 0];
+    btn(G, g, 364, ly - 20, 150, 40, view, () => G.cycleLitView(), false, 17, { disabled: !can || !G.litOn });
+    txt(g, can ? "누르면 보기가 바뀌어요" : "이 컴퓨터에서는 쓸 수 없어요", 530, ly + 1, 15, "#9a92d8", "left", 600);
+  }
   if (G.codeMsg.t > 0 && G.codeMsg.ok) txt(g, G.codeMsg.text, 90, hintY, 16, "#9fffc4", "left", 800);
   else txt(g, "화면이 버벅이면 화질을 낮춰 보세요", 90, hintY, 15, "#9a92d8", "left", 600);
 
@@ -181,29 +196,29 @@ export function drawSettings(G: Game, g: G, t: number) {
   txt(g, "조작법", 760, 148, 22, "#9fe8ff", "left", 800);
   const keys: [string, string][] = [
     ["이동", "W A S D · 방향키"],
-    ["대시", "Space · Shift"],
-    ["베기", "마우스 왼쪽 · J"],
-    ["패링", "마우스 오른쪽 · Q"],
-    ["채집 · 상인", "E (재료는 꾹 누르기)"],
+    ["베기", "마우스 왼쪽"],
+    ["패링", "마우스 오른쪽"],
+    ["대시", "Shift"],
+    ["채집 · 상인 · 자동차", "F (재료는 꾹 누르기)"],
     ["회복약 · 달빛 폭탄", "1 · 2"],
-    ["가방 · 작업대", "I"],
+    ["가방 · 작업대", "B"],
     ["일시정지", "Esc"],
-    ["전체화면 · 소리 · 진동", "F · M · V"],
-    [`${FAST_MUL}배속 켜고 끄기 (산 뒤)`, "T"],
     ["패드", "X 베기 · B 패링 · Y 채집"],
-    ["자동차 (빛의 한 판)", "E 타기 · WASD · Space"],
   ];
   keys.forEach(([a, b], i) => {
-    txt(g, a, 760, 188 + i * 29, 17, "#b9b0ff", "left", 700);
-    txt(g, b, 1190, 188 + i * 29, 17, "#fff", "right", 800);
+    txt(g, a, 760, 190 + i * 31, 17, "#b9b0ff", "left", 700);
+    txt(g, b, 1190, 190 + i * 31, 17, "#fff", "right", 800);
   });
   g.fillStyle = "rgba(255,255,255,.12)";
-  g.fillRect(760, 540, 430, 1);
-  txt(g, "패링하면 방패가, 적을 베면 칼이 닳아요", 760, 568, 16, "#ffe27a", "left", 700);
-  txt(g, "부서지면 작업대에서 만들거나 고쳐요", 760, 596, 16, "#d8d2ff", "left", 600);
+  g.fillRect(760, 468, 430, 1);
+  txt(g, `전체화면 · 소리 · 진동 · ${FAST_MUL}배속은 설정에서만 바꿔요`, 760, 496, 16, "#9fe8ff", "left", 700);
+  txt(g, "자동차 조작은 왼쪽의 '설명서 보기'에서 봐요", 760, 524, 16, "#9fe8ff", "left", 700);
+  txt(g, "패링하면 방패가, 적을 베면 칼이 닳아요", 760, 552, 16, "#ffe27a", "left", 700);
+  txt(g, "부서지면 작업대에서 만들거나 고쳐요", 760, 578, 16, "#d8d2ff", "left", 600);
   gadgetStrip(G, g);
   txt(g, G.settingsFrom === "pause" ? "닫으면 일시정지 화면으로 돌아가요" : "닫으면 타이틀로 돌아가요", W - 240, 62, 15, "#9a92d8", "right", 600);
   G.mx = mx;
   G.my = my;
   if (G.codeOpen) codeModal(G, g);
+  else if (G.manualOpen) drawCarManual(G, g);
 }
