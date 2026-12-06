@@ -1,8 +1,10 @@
 import { npcArt } from "./art_npc";
 import { ITEM_MAX, MATS, MAT_IDS, MAT_MAX, RECIPES, VENDOR_NAME, anyShield, benchTotal, benchView, itemIcon, matIcon, nearRecipe, shieldBroken, shieldIcon, supplyById, swordBroken, swordLeft, swordRepairTarget, type MatId, type Offer, type Recipe, type VendorKind } from "./craft";
+import { cosmosClick, cosmosOn, drawCosmos } from "./cosmos";
 import { CARDS } from "./data";
 import { FONT } from "./fx";
 import type { Game } from "./index";
+import { drawBuyRite, lookStage, riteInput, type Focus } from "./portrait";
 import { MAKER_SWORD, PERKS, PERK_EFFECT, SWORDS, perkById, swordById } from "./shop";
 import { ground, moon, sky, tower } from "./story";
 import { btn, icon, outlined, panel, swordIcon, txt } from "./ui";
@@ -384,6 +386,7 @@ function offerCard(G: Game, g: G, o: Offer, i: number, n: number, t: number) {
 
 export function drawMarket(G: Game, g: G, t: number) {
   const v = G.world.vendor;
+  riteInput(G);
   townBackdrop(G, g, t, 0.62);
   if (!v) { G.closeMarket(); return; }
   face(g, v.kind, 96, 66, 44);
@@ -398,6 +401,7 @@ export function drawMarket(G: Game, g: G, t: number) {
   for (let i = 0; i < n; i++) offerCard(G, g, v.offers[i], i, n, t);
   const all = n > 0 && v.offers.every((o) => o.bought);
   txt(g, all ? "다 샀어요! 상인이 곧 다음 가게로 떠나요  ·  Esc 로 나가요" : "캐시는 층을 클리어하거나 쓰러질 때 쌓여요  ·  1~6 키로도 사요  ·  Esc 로 나가요", W / 2, 703, 14, "#b9b0ff", "center", 600);
+  drawBuyRite(G, g, t);
 }
 
 // ───────────────────────── 가방 ─────────────────────────
@@ -758,22 +762,27 @@ function swordTab(G: Game, g: G, t: number) {
   });
 }
 
-function powerTab(G: Game, g: G) {
+function powerTab(G: Game, g: G, t: number) {
   const h = G.world.hero;
-  panel(g, 60, 156, 500, 534, C.violet, 0.82);
-  txt(g, "이번 판에 고른 힘", 86, 190, 20, "#b9b0ff", "left", 800);
+  let focus: Focus | null = null;
+  panel(g, 60, 156, 316, 534, C.violet, 0.82);
+
+  panel(g, 388, 156, 372, 534, C.violet, 0.82);
+  txt(g, "이번 판에 고른 힘", 412, 190, 20, "#b9b0ff", "left", 800);
   const ids = [...Object.keys(h.weapons), ...Object.keys(h.passives)];
-  if (!ids.length) txt(g, "아직 고른 것이 없어요. 레벨업 때 골라요", 86, 240, 16, "#9a92d8", "left", 600);
+  if (!ids.length) txt(g, "아직 고른 것이 없어요. 레벨업 때 골라요", 412, 240, 16, "#9a92d8", "left", 600);
   ids.slice(0, 12).forEach((id, i) => {
     const c = CARDS.find((x) => x.id === id)!;
     const lv = h.weapons[id] || h.passives[id];
     const fin = lv >= c.max && !!c.finale;
-    const x = 76, y = 210 + i * 39, rw = 468;
+    const x = 404, y = 210 + i * 39, rw = 340;
+    const hot = inside(G, x, y, rw, 35);
+    if (hot) focus = { id, name: fin ? c.finale!.name : c.name, rgb: fin ? "255,236,150" : c.rgb };
     g.beginPath();
     g.roundRect(x, y, rw, 35, 9);
-    g.fillStyle = fin ? "rgba(255,200,80,.12)" : "rgba(30,20,70,.7)";
+    g.fillStyle = fin ? "rgba(255,200,80,.12)" : hot ? "rgba(70,50,140,.8)" : "rgba(30,20,70,.7)";
     g.fill();
-    g.strokeStyle = fin ? "rgba(255,210,90,.8)" : `rgba(${c.rgb},.45)`;
+    g.strokeStyle = fin ? "rgba(255,210,90,.8)" : `rgba(${c.rgb},${hot ? 0.9 : 0.45})`;
     g.lineWidth = fin ? 2 : 1.3;
     g.stroke();
     icon(g, id, x + 22, y + 18, 24, fin ? "255,236,150" : c.rgb);
@@ -781,7 +790,7 @@ function powerTab(G: Game, g: G) {
     for (let k = 0; k < c.max; k++) {
       g.fillStyle = k < lv ? (fin ? "#ffd24a" : `rgb(${c.rgb})`) : "rgba(255,255,255,.2)";
       g.beginPath();
-      g.arc(x + 224 + k * 12, y + 18, 3.6, 0, TAU);
+      g.arc(x + 176 + k * 11, y + 18, 3.4, 0, TAU);
       g.fill();
     }
     if (fin) {
@@ -793,35 +802,48 @@ function powerTab(G: Game, g: G) {
     } else txt(g, `Lv.${lv}`, x + rw - 12, y + 18, 16, `rgb(${c.rgb})`, "right", 900);
   });
 
-  panel(g, 590, 156, 630, 534, C.cyan, 0.82);
-  txt(g, "산 패시브", 616, 190, 20, "#9fe8ff", "left", 800);
+  panel(g, 772, 156, 448, 534, C.cyan, 0.82);
+  txt(g, "산 패시브", 798, 190, 20, "#9fe8ff", "left", 800);
   const have = PERKS.filter((p) => (G.inv.perks[p.id] || 0) > 0).length;
-  txt(g, `${have} / ${PERKS.length}`, 1200, 190, 18, "#9fe8ff", "right", 800);
+  txt(g, `${have} / ${PERKS.length}`, 1196, 190, 18, "#9fe8ff", "right", 800);
   PERKS.forEach((p, i) => {
     const y = 232 + i * 40;
     const lv = G.inv.perks[p.id] || 0;
+    if (inside(G, 784, y - 19, 424, 38)) {
+      focus = { id: p.id, name: p.name, rgb: p.rgb };
+      g.fillStyle = "rgba(120,100,220,.16)";
+      g.beginPath();
+      g.roundRect(784, y - 19, 424, 38, 9);
+      g.fill();
+    }
     g.save();
     g.globalAlpha = lv > 0 ? 1 : 0.4;
     g.fillStyle = `rgb(${p.rgb})`;
     g.beginPath();
-    g.arc(626, y, 6, 0, TAU);
+    g.arc(808, y, 6, 0, TAU);
     g.fill();
-    txt(g, p.name, 644, y + 1, 17, "#fff", "left", 800);
+    txt(g, p.name, 826, y + 1, 17, "#fff", "left", 800);
     for (let k = 0; k < p.max; k++) {
       g.fillStyle = k < lv ? `rgb(${p.rgb})` : "rgba(255,255,255,.22)";
       g.beginPath();
-      g.arc(790 + k * 14, y, 4.5, 0, TAU);
+      g.arc(946 + k * 13, y, 4.2, 0, TAU);
       g.fill();
     }
     g.restore();
-    txt(g, lv > 0 ? PERK_EFFECT[p.id](lv) : "아직 없어요", 1200, y + 1, 14, lv > 0 ? "#d8d2ff" : "#6a62a0", "right", 600);
+    txt(g, lv > 0 ? PERK_EFFECT[p.id](lv) : "아직 없어요", 1198, y + 1, 14, lv > 0 ? "#d8d2ff" : "#6a62a0", "right", 600);
   });
-  txt(g, "패시브는 마법 상인의 야시장에서 살 수 있어요", 616, 672, 14, "#9a92d8", "left", 600);
+  txt(g, "패시브는 마법 상인의 야시장에서 살 수 있어요", 798, 672, 14, "#9a92d8", "left", 600);
+
+  lookStage(G, g, t, 60, 156, 316, 534, focus);
 }
 
 export function drawInventory(G: Game, g: G, t: number) {
-  g.fillStyle = "rgba(4,2,20,.92)";
-  g.fillRect(0, 0, W, H);
+  const space = cosmosOn(G);
+  if (space) drawCosmos(G, g, t);
+  else {
+    g.fillStyle = "rgba(4,2,20,.92)";
+    g.fillRect(0, 0, W, H);
+  }
   outlined(g, "가방", 60, 56, 46, "#fff", "left");
   txt(g, "시간이 멈춰 있어요  ·  천천히 살펴봐요", 176, 64, 17, "#c9c2ff", "left", 700);
   bankChip(g, W - 200, 58, G.inv.bank);
@@ -829,9 +851,10 @@ export function drawInventory(G: Game, g: G, t: number) {
   TABS.forEach((name, i) => btn(G, g, 60 + i * 176, 102, 166, 44, name, () => { G.invTab = i; }, G.invTab === i, 18));
   txt(g, "← → 로 탭을 바꿔요", 1220, 124, 14, "#8f87c8", "right", 600);
 
+  if (space) { cosmosClick(G); return; }
   if (G.invTab === 0) bagTab(G, g, t);
   else if (G.invTab === 1) swordTab(G, g, t);
-  else powerTab(G, g);
+  else powerTab(G, g, t);
 
   if (G.shopMsg.t > 0) txt(g, G.shopMsg.text, W / 2, 706, 17, G.shopMsg.ok ? "#9fffc4" : "#ffb0b8", "center", 800);
   else txt(g, "Esc 또는 B 로 돌아가요", W / 2, 706, 14, "#9a92d8", "center", 600);

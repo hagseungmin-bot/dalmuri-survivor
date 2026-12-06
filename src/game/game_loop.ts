@@ -1,6 +1,7 @@
 // 매 프레임이에요: 장면별 갱신과 그리기·멀티 중 메뉴를 열어도 판이 흐르게 하기·느리면 화질 낮추기.
 // 이 파일의 함수는 `this: Game` 를 받아 Game 의 메서드로 붙어요(index.ts 맨 아래). 밖에서는 예전과 똑같이 메서드처럼 불러요.
 
+import { cosmosOn } from "./cosmos";
 import { MAT_IDS } from "./craft";
 import { drawDuelHud, drawLobby, drawMpEnd, drawMpHud, drawMpMenu } from "./mpui";
 import { drawSettings, drawTitle } from "./menu";
@@ -171,6 +172,7 @@ export function frame(this: Game, now: number) {
   else if (cur === "lobby") drawLobby(this, g, this.t);
   else if (cur === "market") drawMarket(this, g, this.t);
   else if (cur === "story") drawStory(this, g, this.t);
+  else if (cur === "inv" && cosmosOn(this)) drawInventory(this, g, this.t);
   else {
     const calm = cur === "pause" || cur === "levelup" || cur === "bless" || cur === "settings" || cur === "inv" || cur === "clear" || cur === "mpend";
     const shake = calm || this.gadgetOn("calm") ? { x: 0, y: 0 } : this.fx.shakeOffset();

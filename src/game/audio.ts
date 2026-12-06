@@ -139,6 +139,55 @@ export class Sound {
     return cv;
   }
 
+  // 마법진이 깨어나는 소리: 맑은 종소리가 차례로 올라가고 홀처럼 울려요. 큰 쪽(패시브를 살 때, 약 3초)은 0.55초에
+  // 모이던 소리가 낮은 울림과 함께 확 켜져요(화면에서 마법진이 켜지는 때와 같아요).
+  private rune(big: boolean) {
+    const ctx = this.ctx!;
+    const T = ctx.currentTime;
+    const bus = ctx.createGain();
+    bus.gain.value = big ? 0.7 : 0.6;
+    const send = ctx.createGain();
+    send.gain.value = 0.5;
+    bus.connect(this.sfx);
+    bus.connect(send).connect(this.hall());
+    // 천천히 커지고 길게 사라지는 소리예요. to 가 있으면 그 높이로 미끄러져 가요.
+    const pad = (f: number, at: number, dur: number, vol: number, type: OscillatorType, to = 0) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f, T + at);
+      if (to) o.frequency.exponentialRampToValueAtTime(to, T + at + dur * 0.5);
+      g.gain.setValueAtTime(0.0001, T + at);
+      g.gain.exponentialRampToValueAtTime(vol, T + at + dur * 0.35);
+      g.gain.exponentialRampToValueAtTime(0.0001, T + at + dur);
+      o.connect(g).connect(bus);
+      o.start(T + at);
+      o.stop(T + at + dur + 0.05);
+    };
+    const bell = (f: number, at: number, vol: number, dur: number) => {
+      this.tone(f, dur, "sine", vol, 0, at, bus);
+      this.tone(f * 2.01, dur * 0.55, "sine", vol * 0.3, 0, at, bus);
+    };
+    if (!big) {
+      this.noise(1, 0.07, 500, 5200, "bandpass", 0, bus);
+      pad(147, 0, 1.6, 0.13, "sine");
+      pad(220, 0.05, 1.5, 0.07, "sine");
+      [587, 740, 880, 1175, 1480].forEach((f, i) => bell(f, 0.12 + i * 0.09, 0.085, 1.1));
+      return;
+    }
+    this.tone(1568, 0.12, "triangle", 0.08, 0, 0, bus);
+    this.tone(2093, 0.16, "triangle", 0.06, 0, 0.05, bus);
+    this.noise(0.55, 0.15, 300, 4200, "bandpass", 0.05, bus);
+    pad(98, 0.05, 1.1, 0.22, "sine", 196);
+    pad(147, 0.1, 1, 0.1, "sine", 294);
+    this.tone(82, 1.1, "sine", 0.42, 41, 0.55, bus);
+    this.noise(0.5, 0.3, 2600, 160, "lowpass", 0.55, bus);
+    [294, 440, 587, 740, 1175].forEach((f, i) => bell(f, 0.55 + i * 0.012, 0.11 - i * 0.012, 2));
+    [1175, 1319, 1480, 1760, 2093, 2349].forEach((f, i) => bell(f, 0.85 + i * 0.1, 0.06, 0.9));
+    pad(587, 0.6, 2.4, 0.09, "triangle");
+    pad(591, 0.6, 2.4, 0.07, "triangle");
+  }
+
   // 시동음(약 3초): 열쇠를 돌리고 시동 모터가 돌다가(0.54초), 걸리는 순간 낮은 울림이 가슴을 치고 엔진이 치솟았다 가라앉아요.
   // 그 위로 넓은 화음이 부풀고 맑은 종소리가 번지며 홀처럼 울려요. 걸리는 순간은 ignTick 이 화면을 울리는 때와 같아요.
   private ignite() {
@@ -247,7 +296,7 @@ export class Sound {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     const now = ctx.currentTime;
-    const gap: Record<string, number> = { hit: 0.045, kill: 0.04, shot: 0.05, gem: 0.03, blade: 0.08, zap: 0.08, thump: 0.05, clank: 0.1, launch: 0.06, splat: 0.04, strike: 0.05, pop: 0.05, tap: 0.035, ignite: 1.5 };
+    const gap: Record<string, number> = { hit: 0.045, kill: 0.04, shot: 0.05, gem: 0.03, blade: 0.08, zap: 0.08, thump: 0.05, clank: 0.1, launch: 0.06, splat: 0.04, strike: 0.05, pop: 0.05, tap: 0.035, ignite: 1.5, runeLook: 1, runeBuy: 0.6, runeTick: 0.07 };
     if (gap[name] && now - (this.last[name] ?? -9) < gap[name]) return;
     this.last[name] = now;
     switch (name) {
@@ -274,6 +323,9 @@ export class Sound {
       case "bell": this.tone(1318, 0.9, "sine", 0.12); this.tone(1976, 0.9, "sine", 0.06); this.tone(1568, 1, "sine", 0.08, 0, 0.18); break;
       case "door": this.tone(170, 0.14, "square", 0.1, 80); this.noise(0.07, 0.22, 2200, 500, "bandpass"); this.tone(1100, 0.035, "square", 0.05, 0, 0.11); break;
       case "ignite": this.ignite(); break;
+      case "runeLook": this.rune(false); break;
+      case "runeBuy": this.rune(true); break;
+      case "runeTick": this.tone(1760 * pitch, 0.2, "sine", 0.05); this.tone(2637 * pitch, 0.26, "sine", 0.03, 0, 0.035); break;
       case "boost":
         this.noise(0.7, 0.34, 500, 6500, "bandpass");
         this.tone(120 * (1 + 0.15 * pitch), 0.55, "sawtooth", 0.2, 520 + 160 * pitch);

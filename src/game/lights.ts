@@ -1,4 +1,4 @@
-import { BOOST_RGB, CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carPt, type Car } from "./car";
+import { AIR_IGN, AIR_RISE, BOOST_RGB, CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carLampPt, type Car } from "./car";
 import { drawBeamWedge } from "./carfx";
 import { MATS } from "./craft";
 import { ENEMIES } from "./data";
@@ -122,7 +122,8 @@ export class Lighting {
     const car = w.car;
     const drv = !!car?.occ;
     const fl = 1 + 0.05 * Math.sin(t * 9) + 0.04 * Math.sin(t * 23.7 + 1.3) + 0.03 * Math.sin(t * 41);
-    if (drv) add(out, h.x, h.y, 110, 360 * (0.97 + 0.03 * fl), [1, 0.7, 0.4], 0.46 * fl, 22, 110, true, 0.35);
+    const up = drv && car ? car.airH : 0;
+    if (drv) add(out, h.x, h.y - up * AIR_RISE, 110 + up, 360 * (0.97 + 0.03 * fl), [1, 0.7, 0.4], 0.46 * fl, 22, 110 + up * AIR_IGN, true, 0.35);
     else add(out, h.x, h.y + 4, 90, 700 * (0.97 + 0.03 * fl), [1, 0.7, 0.4], 1.15 * fl, 22, 44, true, 0.5);
     if (car && car.born > 0.3) this.carLights(add, out, small, car, t);
     if (h.parryT > 0) add(out, h.x, h.y + 4, 70, 460, lin(w.bag.maker ? C.gold : C.white), 3 * Math.min(1, h.parryT / w.parryDur) + 0.6, 16, 44, true);
@@ -184,21 +185,26 @@ export class Lighting {
     }
     const cs = Math.cos(car.ang), sn = Math.sin(car.ang);
     const a = 0.55 + 0.45 * car.born;
+    // 점프로 떠 있으면 빛도 차 그림과 같이 올라가요(자리·높이). 땅에 있는 것들이 그림자로 가리지도 못해요.
+    const up = car.airH;
     if (car.lamps) {
       for (const [f, s] of LAMPS) {
-        const p = carPt(car, f, s);
-        put(out, p.x, p.y, 90, 780 * (1 + 0.5 * car.beamK), [1, 0.93, 0.74], 2.1 * a * (1 + 1.2 * car.beamK), 12, 34, true, 0.32, [cs, sn, 0.8, 0.17]);
+        const p = carLampPt(car, f, s);
+        put(out, p.x, p.y, 90 + up, 780 * (1 + 0.5 * car.beamK), [1, 0.93, 0.74], 2.1 * a * (1 + 1.2 * car.beamK), 12, 34 + up * AIR_IGN, true, 0.32, [cs, sn, 0.8, 0.17]);
       }
     }
-    if (car.heat > 0.05 && car.art && car.art !== "beam") put(small, car.x, car.y, 30, 240 + 160 * car.heat, lin(BOOST_RGB[Math.max(0, car.artLv - 1)]), 1.7 * car.heat, 18, 0, false);
+    if (car.heat > 0.05 && car.art && car.art !== "beam") {
+      const p = carLampPt(car, 0, 0);
+      put(small, p.x, p.y, 30 + up, 240 + 160 * car.heat, lin(BOOST_RGB[Math.max(0, car.artLv - 1)]), 1.7 * car.heat, 18, 0, false);
+    }
     if (car.boostK > 0.05) {
-      const p = carPt(car, -64 * CAR_S, 0);
-      put(small, p.x, p.y, 24, 260 + 120 * car.boostK, lin(BOOST_RGB[Math.max(0, car.boostLv - 1)]), 2.2 * car.boostK * a, 14, 0, false);
+      const p = carLampPt(car, -64 * CAR_S, 0);
+      put(small, p.x, p.y, 24 + up, 260 + 120 * car.boostK, lin(BOOST_RGB[Math.max(0, car.boostLv - 1)]), 2.2 * car.boostK * a, 14, 0, false);
     }
     for (const [f, s] of TAILS) {
-      const p = carPt(car, f, s);
+      const p = carLampPt(car, f, s);
       const k = (car.lamps ? 0.5 : 0.2) + 2.2 * car.brake;
-      put(small, p.x, p.y, 16, 150 + 120 * car.brake, lin("255,36,28"), k * a, 6, 0, false, 0, [-cs, -sn, 0.05, 0.55]);
+      put(small, p.x, p.y, 16 + up, 150 + 120 * car.brake, lin("255,36,28"), k * a, 6, 0, false, 0, [-cs, -sn, 0.05, 0.55]);
     }
   }
 
@@ -212,20 +218,20 @@ export class Lighting {
     g.globalCompositeOperation = "lighter";
     if (car.lamps) {
       for (const [f, s] of LAMPS) {
-        const p = carPt(car, f, s);
+        const p = carLampPt(car, f, s);
         drawGlow(g, "255,244,205", px(p.x), py(p.y), 28 * zm, 0.7 * car.born);
       }
     }
     for (const [f, s] of TAILS) {
-      const p = carPt(car, f, s);
+      const p = carLampPt(car, f, s);
       drawGlow(g, C.red, px(p.x), py(p.y), (20 + 30 * car.brake) * zm, (0.3 + 0.55 * car.brake) * car.born);
     }
     if (car.boostK > 0.05) {
-      const p = carPt(car, -62 * CAR_S, 0);
+      const p = carLampPt(car, -62 * CAR_S, 0);
       drawGlow(g, BOOST_RGB[Math.max(0, car.boostLv - 1)], px(p.x), py(p.y), (60 + 50 * car.boostK) * zm, 0.8 * car.boostK);
     }
     if (car.beamK > 0.04) {
-      const p = carPt(car, 60 * CAR_S, 0);
+      const p = carLampPt(car, 60 * CAR_S, 0);
       drawGlow(g, "255,244,205", px(p.x), py(p.y), (50 + 90 * car.beamK) * zm, 0.7 * car.beamK);
     }
     g.restore();

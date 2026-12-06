@@ -1,7 +1,9 @@
 // 입력이에요: 마우스 위치·키보드·게임패드.
 // 이 파일의 함수는 `this: Game` 를 받아 Game 의 메서드로 붙어요(index.ts 맨 아래). 밖에서는 예전과 똑같이 메서드처럼 불러요.
 
+import { cosmosBack } from "./cosmos";
 import { MAT_IDS } from "./craft";
+import { riteDismiss } from "./portrait";
 import { H, W, clamp } from "./util";
 import type { Game } from "./index";
 
@@ -46,6 +48,7 @@ export function onKey(this: Game, e: KeyboardEvent) {
       const n = this.world.vendor?.offers.length ?? 0;
       if (c === "Escape") this.closeMarket();
       else if (/^(Digit|Numpad)[1-6]$/.test(c)) this.buyOffer(Number(c.slice(-1)) - 1);
+      else if ((ok || c === "NumpadEnter") && riteDismiss(this)) break;
       else if (c === "Enter" || c === "NumpadEnter") this.buyOffer(this.sel);
       else if (c === "ArrowLeft" || c === "KeyA") this.sel = Math.max(0, this.sel - 1);
       else if (c === "ArrowRight" || c === "KeyD") this.sel = Math.min(n - 1, this.sel + 1);
@@ -55,6 +58,7 @@ export function onKey(this: Game, e: KeyboardEvent) {
     }
     case "inv": {
       const mat = /^(Digit|Numpad)[1-4]$/.test(c) ? MAT_IDS[Number(c.slice(-1)) - 1] : null;
+      if (c === "Escape" && cosmosBack(this)) break;
       if (c === "Escape" || c === "KeyB") this.closeInv();
       else if (c === "ArrowLeft" || c === "KeyA") this.setInvTab(-1);
       else if (c === "ArrowRight" || c === "KeyD") this.setInvTab(1);
@@ -136,13 +140,13 @@ export function pad(this: Game) {
     else if (this.scene === "over" || this.scene === "win") this.startRun();
     else if (this.scene === "clear") this.nextFloorGo();
     else if (this.scene === "levelup") this.pickCard(this.sel);
-    else if (this.scene === "market") this.buyOffer(this.sel);
+    else if (this.scene === "market") { if (!riteDismiss(this)) this.buyOffer(this.sel); }
   }
   if (edge(1)) {
     if (this.scene === "title" && this.menu === "start") this.back();
     else if (this.scene === "settings") { if (this.codeOpen) this.closeCode(); else if (this.manualOpen) this.manualOpen = false; else this.closeSettings(); }
     else if (this.scene === "market") this.closeMarket();
-    else if (this.scene === "inv") this.closeInv();
+    else if (this.scene === "inv") { if (!cosmosBack(this)) this.closeInv(); }
     else if (this.scene === "story") this.endStory();
   }
   if (this.scene === "levelup" && (edge(14) || edge(15))) this.sel = (this.sel + (edge(14) ? 2 : 1)) % 3;

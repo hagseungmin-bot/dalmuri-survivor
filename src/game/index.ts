@@ -7,8 +7,10 @@ import { Sound } from "./audio";
 import { emptyMats, type MatId, type Mats, type Recipe } from "./craft";
 import { Field } from "./field";
 import { Fx } from "./fx";
+import { isFull, unwatchFull, watchFull } from "./fullscreen";
 import type { MpResult, Multi } from "./mp";
 import { CODE_LEN } from "./net";
+import { preloadPortrait } from "./portrait";
 import { Renderer } from "./render";
 import { gadgetById, type Save } from "./shop";
 import type { ClearInfo, StoryState } from "./story";
@@ -162,10 +164,11 @@ export class Game {
     const ro = new ResizeObserver(() => this.fit());
     if (canvas.parentElement) ro.observe(canvas.parentElement);
     this.off.push(() => ro.disconnect());
+    watchFull(this, () => this.fit());
     this.fit();
     if (this.q.has("debug")) (window as unknown as { __game: Game }).__game = this;
 
-    loadHero().then((hero) => {
+    Promise.all([loadHero(), preloadPortrait()]).then(([hero]) => {
       this.renderer = new Renderer(hero);
       this.renderer.quality = this.settings.quality;
       this.loading = false;
@@ -181,6 +184,7 @@ export class Game {
     this.nameField.remove();
     this.codeField.remove();
     this.off.forEach((f) => f());
+    unwatchFull(this);
     this.snd.stopMusic();
   }
 
@@ -188,6 +192,7 @@ export class Game {
     const p = this.canvas.parentElement;
     if (!p) return;
     const foot = p.querySelector<HTMLElement>("[data-foot]");
+    if (foot) foot.style.display = isFull() ? "none" : "";
     const fh = foot && foot.offsetParent ? foot.offsetHeight : 0;
     const w = Math.max(320, Math.min(p.clientWidth, ((p.clientHeight - fh) * 16) / 9));
     const h = (w * 9) / 16;

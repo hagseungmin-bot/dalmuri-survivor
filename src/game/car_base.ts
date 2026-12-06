@@ -97,6 +97,21 @@ export function carPt(c: Car, f: number, s: number) {
   return { x: c.x + cs * f - sn * s, y: c.y + sn * f + cs * s };
 }
 
+// 점프로 떠 있는 동안 차 그림은 올라간 높이의 AIR_RISE 배만큼 위로 가고 (1 + 높이 / AIR_GROW) 배로 커져요.
+// 전조등·브레이크등·불꽃처럼 차에 붙은 빛은 carLampPt 로 자리를 잡아야 그림과 같이 떠요.
+export const AIR_RISE = 0.55;
+export const AIR_GROW = 700;
+// 떠 있는 차의 빛은 땅에 있는 것들이 가리지 못해요: 높이 1마다 그림자를 무시하는 반지름이 이만큼 늘어요.
+export const AIR_IGN = 2.4;
+export const airScale = (c: Car) => 1 + c.airH / AIR_GROW;
+
+// 차 그림 위의 (앞뒤 f, 좌우 s) 자리예요. 땅에서는 carPt 와 같고, 점프 중에는 그림이 올라간 만큼 같이 올라가요.
+export function carLampPt(c: Car, f: number, s: number) {
+  const k = airScale(c);
+  const p = carPt(c, f * k, s * k);
+  return { x: p.x, y: p.y - c.airH * AIR_RISE };
+}
+
 // 몸통(직사각형)까지의 거리예요. 몸통 안이면 0이에요.
 export function carGap(c: Car, px: number, py: number) {
   const dx = px - c.x, dy = py - c.y;

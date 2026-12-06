@@ -1,7 +1,7 @@
 // 자동차 그리기예요: 바퀴 자국·그림자·차체·연기·자국·전조등.
 // 이 파일의 함수는 `this: Renderer` 를 받아 Renderer 의 메서드로 붙어요(render.ts 맨 아래). 밖에서는 예전과 똑같이 메서드처럼 불러요.
 
-import { BOOST_RGB, CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, carArt, carPt } from "./car";
+import { AIR_RISE, BOOST_RGB, CAR_CY, CAR_H, CAR_S, CAR_W, LAMPS, TAILS, airScale, carArt, carLampPt } from "./car";
 import { C, drawGlow, mk } from "./util";
 import type { World } from "./world";
 import { BEAM_H, BEAM_L } from "./render_base";
@@ -53,11 +53,11 @@ export function drawCar(this: Renderer, g: CanvasRenderingContext2D, w: World, x
   if (!c || !a) return;
   if (c.x < x0 - 120 || c.x > x1 + 120 || c.y < y0 - 120 || c.y > y1 + 120) return;
   const up = c.airH;
-  const k = CAR_S * (1 + (1 - c.born) * 0.5) * (1 + up / 700);
+  const k = CAR_S * (1 + (1 - c.born) * 0.5) * airScale(c);
   const dw = CAR_W * k, dh = CAR_H * k, oy = -CAR_CY * k;
   g.save();
   const j = c.jit;
-  g.translate(c.x + (j > 0.01 ? (Math.random() - 0.5) * j * 3 : 0), c.y - up * 0.55 + (j > 0.01 ? (Math.random() - 0.5) * j * 3 : 0));
+  g.translate(c.x + (j > 0.01 ? (Math.random() - 0.5) * j * 3 : 0), c.y - up * AIR_RISE + (j > 0.01 ? (Math.random() - 0.5) * j * 3 : 0));
   g.rotate(c.ang - Math.PI / 2 + (j > 0.01 ? (Math.random() - 0.5) * j * 0.012 : 0));
   if (c.art === "jump" && c.heat > 0.02) g.scale(1 + 0.06 * c.heat, 1 - 0.05 * c.heat);
   g.globalAlpha = c.born;
@@ -162,7 +162,7 @@ export function drawCarLight(this: Renderer, g: CanvasRenderingContext2D, w: Wor
   g.save();
   g.globalCompositeOperation = "lighter";
   for (const [f, s] of LAMPS) {
-    const p = carPt(c, f, s);
+    const p = carLampPt(c, f, s);
     g.save();
     g.translate(p.x, p.y);
     g.rotate(c.ang);
@@ -172,7 +172,7 @@ export function drawCarLight(this: Renderer, g: CanvasRenderingContext2D, w: Wor
     drawGlow(g, "255,244,205", p.x, p.y, 36, 0.5);
   }
   for (const [f, s] of TAILS) {
-    const p = carPt(c, f, s);
+    const p = carLampPt(c, f, s);
     drawGlow(g, C.red, p.x, p.y, 46 + 46 * c.brake, 0.45 + 0.5 * c.brake);
   }
   g.restore();

@@ -2,6 +2,7 @@
 // 이 파일의 함수는 `this: Game` 를 받아 Game 의 메서드로 붙어요(index.ts 맨 아래). 밖에서는 예전과 똑같이 메서드처럼 불러요.
 
 import { C, clamp } from "./util";
+import { isFull, setFull } from "./fullscreen";
 import { isRunSave } from "./world";
 import { RUN, SAVE, type RunInfo } from "./game_rules";
 import type { Game } from "./index";
@@ -85,16 +86,11 @@ export function cycleLitView(this: Game) {
 }
 
 export function toggleFull(this: Game) {
-  const fail = () => {
+  const on = !isFull();
+  void setFull(on, this.canvas.parentElement || this.canvas).then((ok) => {
+    if (ok || !on) return;
     const text = "이 화면에서는 전체화면을 켤 수 없어요";
     this.fullMsg = { text, t: 3 };
     if (this.scene === "play") this.world.say(text, C.pink);
-  };
-  try {
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    else if (!document.fullscreenEnabled) fail();
-    else (this.canvas.parentElement || this.canvas).requestFullscreen().catch(fail);
-  } catch {
-    fail();
-  }
+  });
 }

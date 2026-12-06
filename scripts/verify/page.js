@@ -50,6 +50,11 @@
   window.AudioContext = undefined;
   window.webkitAudioContext = undefined;
   window.addEventListener("blur", (e) => e.stopImmediatePropagation(), true);
+  // 브라우저는 화면이 뜰 때 가끔 스스로 (0,0)에 마우스 이동을 보내요(컴퓨터가 바쁠수록 자주). 점검이 보내는 이벤트는
+  // 전부 가짜(isTrusted 가 false)라서 진짜는 막아요. 안 막으면 마우스 위치가 -1 이 아니라 0 이 되어 결과가 흔들려요.
+  for (const t of ["pointermove", "pointerdown", "pointerup", "mousemove", "mousedown", "mouseup"]) {
+    window.addEventListener(t, (e) => { if (e.isTrusted) e.stopImmediatePropagation(); }, true);
+  }
 
   const NativeImage = window.Image;
   const imgs = new Set();

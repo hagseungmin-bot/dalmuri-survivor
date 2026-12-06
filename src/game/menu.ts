@@ -1,4 +1,5 @@
 import type { Game } from "./index";
+import { isFull } from "./fullscreen";
 import { FAST_MUL, GADGETS, swordById, type GadgetId } from "./shop";
 import { bankChip, coinIcon } from "./market";
 import { drawCarManual } from "./manual";
@@ -163,7 +164,7 @@ export function drawSettings(G: Game, g: G, t: number) {
   toggle(G, g, 90, next(), "소리", !G.snd.muted, G.snd.muted ? "꺼짐" : "켜짐", "음악과 효과음을 한꺼번에 껐다 켜요", () => G.toggleMute());
   stepper(G, g, 90, next(), "화질", (s.quality + 1) / 3, ["낮음", "보통", "높음"][s.quality], () => G.setQuality(-1), () => G.setQuality(1));
   toggle(G, g, 90, next(), "패드 진동", s.rumble, s.rumble ? "켜짐" : "꺼짐", "게임패드가 맞을 때 떨려요", () => G.toggleRumble());
-  const full = !!document.fullscreenElement;
+  const full = isFull();
   const noFull = G.fullMsg.t > 0;
   toggle(G, g, 90, next(), "전체화면", full, full ? "켜짐" : "꺼짐", noFull ? G.fullMsg.text : "화면을 꽉 채워요", () => G.toggleFull(), noFull);
   const cy = next();

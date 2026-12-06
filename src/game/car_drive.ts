@@ -2,7 +2,7 @@
 
 import { C, clamp, rand } from "./util";
 import type { World } from "./world";
-import { BOOST_CSS, BOOST_MAX, BOOST_RGB, CAR_S, IGN_CATCH, MAX_FWD, MAX_REV, ROCKET_CAP, TAILS, TAP_ADD, TAP_DECAY, TAP_PUSH, WHEELS, artDef, carPt, topSpeed, type Car } from "./car_base";
+import { BOOST_CSS, BOOST_MAX, BOOST_RGB, CAR_S, IGN_CATCH, MAX_FWD, MAX_REV, ROCKET_CAP, TAILS, TAP_ADD, TAP_DECAY, TAP_PUSH, WHEELS, artDef, carLampPt, carPt, topSpeed, type Car } from "./car_base";
 
 export function puff(c: Car, x: number, y: number, vx: number, vy: number, r: number, k: number, life: number) {
   if (c.puffs.length > 150) c.puffs.shift();
@@ -209,7 +209,7 @@ export function wear(w: World, c: Car, dt: number) {
   const f = w.fx;
   const k = c.hp / c.maxHp;
   if (k < 0.5 && Math.random() < dt * (1 - k) * 46) {
-    const p = carPt(c, 38 * CAR_S, rand(-16, 16));
+    const p = carLampPt(c, 38 * CAR_S, rand(-16, 16));
     f.emit(p.x, p.y, rand(-20, 20) + c.vx * 0.2, rand(-70, -34) + c.vy * 0.2, rand(0.7, 1.3), rand(6, 12), k < 0.25 ? C.orange : "130,130,165", 1.2, 0);
     if (k < 0.25 && Math.random() < 0.5) f.emit(p.x, p.y, rand(-24, 24), rand(-90, -50), rand(0.3, 0.6), rand(4, 8), C.fire, 1, 0);
   }
@@ -245,14 +245,14 @@ export function wear(w: World, c: Car, dt: number) {
     const sg = c.rocket > 0 ? c.rocketDir : 1;
     const big = c.rocket > 0 ? 1 + 0.35 * c.boostLv : 1;
     for (let i = 0; i < 2; i++) {
-      const p = carPt(c, -58 * CAR_S * sg, i ? 13 : -13);
+      const p = carLampPt(c, -58 * CAR_S * sg, i ? 13 : -13);
       const sp = rand(420, 760) * big;
       f.emit(p.x, p.y, -dx * sp * sg + c.vx * 0.5 + rand(-40, 40), -dy * sp * sg + c.vy * 0.5 + rand(-40, 40), rand(0.14, 0.3), rand(6, 11) * big, BOOST_RGB[lv], 1.6, 0, Math.random() < 0.5);
       if (Math.random() < 0.6) f.emit(p.x, p.y, -dx * sp * 0.6 * sg + c.vx * 0.5, -dy * sp * 0.6 * sg + c.vy * 0.5, rand(0.1, 0.2), rand(3, 5) * big, C.white, 1.6, 0, true);
     }
   }
   if (c.sp > 0.5 || c.boost > 0) {
-    const a = carPt(c, TAILS[0][0], TAILS[0][1]), b = carPt(c, TAILS[1][0], TAILS[1][1]);
+    const a = carLampPt(c, TAILS[0][0], TAILS[0][1]), b = carLampPt(c, TAILS[1][0], TAILS[1][1]);
     c.trail.push({ x0: a.x, y0: a.y, x1: b.x, y1: b.y, life: 0.5, k: c.boost > 0 ? 1 + c.boostLv : clamp(c.sp - 0.4, 0, 1) });
     if (c.trail.length > 36) c.trail.shift();
   }

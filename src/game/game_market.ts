@@ -4,6 +4,7 @@
 import { MAT_IDS, applyCraft, applySupply, benchTotal, benchView, emptyMats, makeOffers, shieldById, supplyById, supplyCheck, swordBroken, type MatId } from "./craft";
 import { PERK_EFFECT, perkById, swordById } from "./shop";
 import { BENCH_RES } from "./market";
+import { endBuyRite, startBuyRite } from "./portrait";
 import { C } from "./util";
 import type { Game } from "./index";
 
@@ -23,6 +24,7 @@ export function openMarket(this: Game) {
 export function closeMarket(this: Game) {
   const v = this.world.vendor;
   if (v && (!v.offers.length || v.offers.every((o) => o.bought))) v.t = Math.min(v.t, 2.5);
+  endBuyRite(this);
   this.scene = "play";
 }
 
@@ -76,12 +78,13 @@ export function buyOffer(this: Game, i: number) {
     this.inv.perks[p.id] = cur + 1;
     w.syncPerks(this.inv.perks);
     msg = `「${p.name}」 Lv.${cur + 1}  ·  ${PERK_EFFECT[p.id](cur + 1)}`;
+    startBuyRite(this, p, cur + 1);
   }
   this.inv.bank -= o.price;
   o.bought = true;
   this.save();
   this.syncVendors();
-  this.snd.play("card");
+  if (o.kind !== "perk") this.snd.play("card");
   this.shopSay(msg);
 }
 
